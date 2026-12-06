@@ -670,3 +670,36 @@ gains a general data line + the "allowed / no-network / never the API" rule
 for ALL agents. SEED_IDEAS.md: one mapillary seed appended per island (13-15
 total; cursors at 4 -> next explore spawn per island draws a mapillary seed
 post-resume) + "SANCTIONED and promising" note for the main agent.
+
+## 2026-12-06 ~04:45Z — handoff race fix + zombie-supervise wedge fix (spunky-plover)
+
+Incident: 04:20Z resume raced the old call — new call pkilled drivers before
+old's next 30s lease poll; old's _retire terminated 7 sandboxes. Then the new
+call wedged: supervise threads crashed on NotFoundError from proc.poll() on
+the dead sandboxes -> 7 agents stuck state="running" (zombies) -> active=13>=12
+-> backfill never fired -> population stalled at 6. agents.json also corrupted:
+both calls raced the shared agents.tmp path (ENOENT on replace + torn file).
+
+Fixes (all unit-tested):
+- proc_running(): proc.poll() NotFoundError -> exited; used by watchdog,
+  supervise exit, kill(), _yield_lease. Dead sandboxes now RETIRE instead of
+  crashing the thread (the actual wedge).
+- Two-phase handoff: new call waits for orchestrator_lease_ack:<launch> or
+  90s timeout before touching any sandbox. Old call _yield_lease: _superseded
+  FIRST, graceful {"cmd":"shutdown"} to drivers (they terminate pi), drain
+  <=15s, THEN ack. _retire + _kill_agent re-check the lease on the spot —
+  a driver exit during handoff is never treated as finished/killed.
+- Lease is now PER-LAUNCH (orchestrator_lease:<launch_id>) — a foreign launch
+  (throwaway test, parallel preflight) can no longer supersede the live run.
+  Global orchestrator_lease is still written ONLY when superseding a
+  same-launch holder (old-version calls watch only that key) and still read
+  by _lease_lost with a launch_id match. ack likewise per-launch.
+- budget_cap_usd written only on fresh launches — resume never clobbers it.
+- agents.<lease_token>.tmp: unique tmp per call — no shared-tmp race.
+- KILL_STALE: driver first (SIGTERM lets driver's own shutdown terminate pi),
+  pi only if orphaned after.
+
+Recovery: all 7 killed agents' pi sessions + rpc + sandbox_fs.tar.gz ARE
+archived on /runs/<agent>/session/ (verified). The 5 adopted + a0-g0-013 are
+live under the wedged call; a resume supersedes it via the global key, it
+exits cleanly at its next poll, and adoption relaunches drivers on sessions.

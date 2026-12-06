@@ -50,6 +50,8 @@ PROGRESS_SECONDS = 4 * 60
 MAX_NUDGES = 2
 MAX_TURNS = 40
 KILLSWITCH_POLL_SECONDS = 30
+HANDOFF_WAIT_SECONDS = 90  # 2 lease-poll cycles + yield drain margin
+YIELD_DRAIN_SECONDS = 15
 SPEND_POLL_SECONDS = 60
 SANDBOX_TIMEOUT_SECONDS = 12 * 3600
 
@@ -256,6 +258,14 @@ class Agent:
 
     # ---- control -------------------------------------------------------
 
+    def proc_running(self) -> bool:
+        """poll() on a dead sandbox raises NotFoundError — treat as exited.
+        Never let it crash a supervise thread (zombie-state wedge, 04:21Z)."""
+        try:
+            return bool(self.proc) and self.proc.poll() is None
+        except Exception:
+            return False
+
     def send(self, command: dict) -> bool:
         self._log_rpc(json.dumps(
             {"t": iso_now(), "dir": "cmd", **command}, separators=(",", ":")))
@@ -283,7 +293,7 @@ class Agent:
         try:
             self.send({"cmd": "shutdown"})
             deadline = time.time() + 15
-            while self.proc and self.proc.poll() is None and time.time() < deadline:
+            while self.proc_running() and time.time() < deadline:
                 time.sleep(1)
         except Exception:
             pass
@@ -327,6 +337,7 @@ class Orchestrator:
         self._resume_terminal: list[dict] = []
         self._steer_seen: set = set()
         self._steer_init = False
+        self._prev_lease_token = ""
 
         self.hub = Hub(self.hub_url, __import__("os").environ.get("ZEROSEARCH_TOKEN", ""))
         self.rng = random.Random(config.get("seed", time.time()))
@@ -713,7 +724,10 @@ class Orchestrator:
                     break
         if agent.state == "running":
             agent.state = "done"
-            agent.exit_code = agent.proc.poll() if agent.proc else None
+            try:
+                agent.exit_code = agent.proc.poll() if agent.proc else None
+            except Exception:
+                agent.exit_code = None
         self._retire(agent)
 
     def _handle_record(self, agent: Agent, record: dict) -> None:
@@ -814,7 +828,7 @@ class Orchestrator:
                         "You've been on this turn a long time. Wrap up the current step "
                         "now: report what you did and found in a few lines, post any finding "
                         "to the archive, then end your turn."})
-        if agent.proc and agent.proc.poll() is not None:
+        if agent.proc and not agent.proc_running():
             agent.state = "done"
             return
         if silent > IDLE_KILL_SECONDS or agent.nudges >= MAX_NUDGES and silent > IDLE_NUDGE_SECONDS:
@@ -870,13 +884,16 @@ class Orchestrator:
                                payload={"operator": True, "message": message[:300]})
 
     def _kill_agent(self, agent: Agent, reason: str) -> None:
+        if self._superseded or self._lease_lost():
+            return  # lease moved — the new owner decides this agent's fate
         self.log(f"[{agent.id}] killing: {reason}")
         agent.kill(reason)
         self.hub.event("agent_killed", agent_id=agent.id, payload={"reason": reason})
 
     def _retire(self, agent: Agent) -> None:
-        if self._superseded:
-            return  # new orchestrator is adopting the sandbox; don't touch it
+        if self._superseded or self._lease_lost():
+            return  # lease moved — new orchestrator owns the sandbox; never
+                    # terminate, never post agent_finished (it isn't finished)
         self._persist_session(agent)
         self._persist_sandbox_fs(agent)
         if agent.sandbox:
@@ -971,15 +988,31 @@ class Orchestrator:
 
     # ---- lease: single-owner handoff ---------------------------------------
 
+    def _lease_key(self) -> str:
+        return f"orchestrator_lease:{self.launch_id}"
+
     def _take_lease(self, state) -> bool:
-        """Write + read-back the orchestrator lease; only one holder proceeds."""
+        """Per-launch lease: write + read-back; only one holder proceeds.
+        Also writes the legacy GLOBAL key when superseding a same-launch
+        holder — old-version calls only watch the global key, so that's how
+        a resume yields them. Never write global for a different launch."""
         self.lease_token = uuid.uuid4().hex
         try:
-            state["orchestrator_lease"] = {
+            prev = state.get(self._lease_key()) or {}
+            prev_global = state.get("orchestrator_lease") or {}
+            self._prev_lease_token = str(prev.get("token") or "")
+            if not self._prev_lease_token and \
+                    prev_global.get("launch_id") == self.launch_id:
+                self._prev_lease_token = str(prev_global.get("token") or "")
+            state[self._lease_key()] = {
                 "token": self.lease_token, "launch_id": self.launch_id,
                 "t": time.time()}
+            if prev_global.get("launch_id") == self.launch_id:
+                state["orchestrator_lease"] = {
+                    "token": self.lease_token, "launch_id": self.launch_id,
+                    "t": time.time()}
             time.sleep(0.5)
-            back = state.get("orchestrator_lease")
+            back = state.get(self._lease_key())
             if back and back.get("token") != self.lease_token:
                 self.log("lease race lost — another orchestrator owns this launch")
                 return False
@@ -989,14 +1022,71 @@ class Orchestrator:
             "launch_id": self.launch_id, "resume": bool(self.resume_id)})
         return True
 
+    def _wait_for_handoff(self, state) -> None:
+        """Phase 2 of the handoff: wait for the previous lease holder to ack
+        (or time out) BEFORE touching any sandbox. Adopting under an
+        un-yielded owner looks like a driver crash to it — its _retire races
+        the adoption and terminates the sandboxes (learned the hard way:
+        7 agents killed 2026-12-06T04:20Z)."""
+        if not self._prev_lease_token:
+            return
+        self.log(f"handoff: waiting for prior holder to yield "
+                 f"(<= {HANDOFF_WAIT_SECONDS}s)")
+        deadline = time.time() + HANDOFF_WAIT_SECONDS
+        while time.time() < deadline:
+            try:
+                ack = state.get(f"orchestrator_lease_ack:{self.launch_id}") or {}
+            except Exception:
+                ack = {}
+            if ack.get("yielded_to") == self.lease_token:
+                self.log(f"handoff: prior holder yielded — "
+                         f"{ack.get('drained', '?')}/{ack.get('total', '?')} "
+                         f"drivers drained")
+                return
+            time.sleep(2)
+        self.log("handoff: no ack within timeout — prior holder likely dead; "
+                 "adopting with stale-proc cleanup")
+
+    def _yield_lease(self) -> None:
+        """Lease lost: shut our drivers down gracefully, then ack so the new
+        holder can adopt a quiet system. Drivers exit via the shutdown cmd
+        (pi terminated by the driver itself) — sandboxes never touched."""
+        self._superseded = True  # FIRST — supervise/retire check it before acting
+        live = [a for a in self.agents.values() if a.proc_running()]
+        for agent in live:
+            try:
+                agent.send({"cmd": "shutdown"})
+            except Exception:
+                pass
+        deadline = time.time() + YIELD_DRAIN_SECONDS
+        while time.time() < deadline and any(a.proc_running() for a in live):
+            time.sleep(1)
+        drained = sum(1 for a in live if not a.proc_running())
+        try:
+            lease = self._state_dict.get(self._lease_key()) or {}
+            self._state_dict[f"orchestrator_lease_ack:{self.launch_id}"] = {
+                "from": self.lease_token,
+                "yielded_to": lease.get("token", ""),
+                "drained": drained, "total": len(live), "t": time.time()}
+        except Exception as error:
+            self.log(f"lease ack write failed: {error}")
+        self.log(f"yielded to new lease holder — {drained}/{len(live)} "
+                 f"drivers drained; agents left running for adoption")
+
     def _lease_lost(self) -> bool:
         if self._state_dict is None or not self.lease_token:
             return False
         try:
-            lease = self._state_dict.get("orchestrator_lease")
+            lease = self._state_dict.get(self._lease_key())
+            global_lease = self._state_dict.get("orchestrator_lease")
         except Exception:
             return False
-        return bool(lease) and lease.get("token") != self.lease_token
+        if lease and lease.get("token") != self.lease_token:
+            return True
+        # An old-version call re-resuming this launch only writes the global key.
+        return bool(global_lease) and \
+            global_lease.get("launch_id") == self.launch_id and \
+            global_lease.get("token") != self.lease_token
 
     def _log_adoption_plan(self) -> None:
         self.log(f"adoption plan for {len(self._resume_live)} live agents:")
@@ -1041,7 +1131,10 @@ class Orchestrator:
         self._total_launch_spend()
         state = modal.Dict.from_name("zerosearch-hub-state")
         self._state_dict = state
-        state["budget_cap_usd"] = self.budget_cap
+        if not self.resume_id:
+            # Global per-agent cap the gateway enforces — a resume must not
+            # clobber the live run's value (and a foreign launch never writes it).
+            state["budget_cap_usd"] = self.budget_cap
         launch_rec = {
             "deadline": self.deadline, "preflight": self.preflight,
             "global_budget_cap": self.global_budget_cap,
@@ -1059,6 +1152,7 @@ class Orchestrator:
         self.log(f"launch {self.launch_id}: agent cap=${self.budget_cap:.2f}, global cap=${self.global_budget_cap:.2f}")
         if not self._take_lease(state):
             return 1
+        self._wait_for_handoff(state)
         island_cycle = self._island_cycle
         threads: list[threading.Thread] = []
         last_killswitch_poll = 0.0
@@ -1082,9 +1176,8 @@ class Orchestrator:
             if time.time() - last_killswitch_poll > KILLSWITCH_POLL_SECONDS:
                 last_killswitch_poll = time.time()
                 if self._lease_lost():
-                    self.log("orchestrator lease superseded — yielding; "
-                             "agents left running for the new call")
-                    self._superseded = True
+                    self.log("orchestrator lease superseded — yielding")
+                    self._yield_lease()
                     stopped = True
                     break
                 if self.hub.killswitch():

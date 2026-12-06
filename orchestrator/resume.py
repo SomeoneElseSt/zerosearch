@@ -28,7 +28,11 @@ SEED_SUFFIX = "+seed"
 POP_RE = re.compile(r"pop=(\d+)\s+islands=(\d+)")
 SESSIONS_LS = ("ls -t /root/.pi/agent/sessions/*/*.jsonl "
                "/root/.pi/agent/sessions/*.jsonl 2>/dev/null | head -1")
-KILL_STALE = ("pkill -f 'driv[e]r\\.py' 2>/dev/null; "
+# Kill the driver FIRST (SIGTERM; its own shutdown path terminates pi), give
+# pi a moment to drain, then clean whatever remains. In the happy path the
+# prior orchestrator already shut these down via the shutdown cmd.
+KILL_STALE = ("pkill -f 'driv[e]r\\.py' 2>/dev/null; sleep 3; "
+              "pkill -9 -f 'driv[e]r\\.py' 2>/dev/null; "
               "pkill -f '[p]i-coding-agent' 2>/dev/null; sleep 1; "
               "pgrep -fa 'driv[e]r|[p]i-coding-agent' || true")
 # One exec -> identity config + live driver's argv (true --max-seconds) + session file.
@@ -107,7 +111,9 @@ def save_snapshot(orch) -> None:
                 for a in orch.agents.values()
             },
         }
-        tmp = path.with_suffix(".tmp")
+        # Unique tmp per call: two orchestrators sharing agents.tmp raced and
+        # tore agents.json + ENOENT'd the replace (04:20Z incident).
+        tmp = path.with_name(f"agents.{orch.lease_token or 'x'}.tmp")
         tmp.write_text(json.dumps(data, indent=1))
         os.replace(tmp, path)
         orch._commit_runs()
