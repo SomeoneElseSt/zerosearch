@@ -302,6 +302,7 @@ def test_subagent_prompt():
     assert "Start now: check the archive, pick your first small experiment, run it, report." in prompt
     main = briefs.format_main_prompt(LAUNCH, "problem", "deadline", 3, ["m1"])
     assert "zs continue" in main and "zs stop" in main and "paused" in main
+    assert "Keep a 10th man" in main, "main prompt must explain the 10th man"
     return "prompts: sub-agent one-task/report rule, main prompt explains paused/continue/stop"
 
 
