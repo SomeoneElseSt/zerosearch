@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>zerosearch</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23111'/><circle cx='16' cy='16' r='8.5' fill='none' stroke='white' stroke-width='3.4'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23101114'/><circle cx='16' cy='16' r='9.5' fill='none' stroke='%23a9c5ff' stroke-width='3.6'/><line x1='9.6' y1='22.4' x2='22.4' y2='9.6' stroke='%23a9c5ff' stroke-width='3.6' stroke-linecap='round'/></svg>">
 <meta name="color-scheme" content="light dark">
 <script>
   try {
@@ -12,12 +12,12 @@
     if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
   } catch {}
 </script>
-<link rel="stylesheet" href="style.css?v=42">
+<link rel="stylesheet" href="style.css?v=45">
 </head>
 <body>
 <aside class="sidebar">
   <div class="brand">
-    <div class="logo"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="var(--strong-fill)"/><circle cx="16" cy="16" r="8.5" fill="none" stroke="var(--strong-ink)" stroke-width="3.4"/></svg></div>
+    <div class="logo"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="11" fill="none" stroke="var(--blue)" stroke-width="3.4"/><line x1="9.2" y1="22.8" x2="22.8" y2="9.2" stroke="var(--blue)" stroke-width="3.4" stroke-linecap="round"/></svg></div>
     <div><div class="brand-name">zerosearch</div><div class="brand-sub">autoresearch · Modal</div></div>
   </div>
   <div class="nav-label">Run</div>
@@ -50,6 +50,6 @@
 </main>
 <div class="drawer" id="drawer"></div>
 <script src="vendor/d3-graph.min.js?v=29"></script>
-<script src="app.js?v=42"></script>
+<script src="app.js?v=45"></script>
 </body>
 </html>

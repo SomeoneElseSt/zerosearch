@@ -397,8 +397,12 @@ function render() {
   const el = document.getElementById("page");
   if (page === "main") el.innerHTML = pageMain();
   else if (page === "lineage") {
-    if (!el.querySelector(".graph-shell")) el.innerHTML = pageLineageShell();
+    const launches = launchList();
+    const sel = launches.find((l) => l.id === lineageLaunchPick(launches));
+    const key = `${sel?.id}|${sel?.mainId ? "dir" : "ga"}|${launches.length}`;
+    if (el.dataset.lkey !== key) { el.innerHTML = pageLineageShell(sel, launches, sel?.mainId ? "director" : "ga"); el.dataset.lkey = key; }
     drawGraph();
+    document.querySelectorAll("[data-launchpick]").forEach((b) => (b.onclick = () => { pickedLaunch = b.dataset.launchpick; render(); }));
     return;
   } else if (page === "findings") el.innerHTML = pageFindings();
   else {
@@ -884,13 +888,26 @@ const ZOOM_RANGE = [0.2, 2];
 const WHEEL_ZOOM_STEP = Math.log2(1.12);
 const WHEEL_GESTURE_GAP_MS = 150;
 const NODE_W = 292, NODE_H = 186, COL_GAP = 130, ROW_GAP = 30;
-function pageLineageShell() {
-  return `<div class="page-head"><div><h1>Lineage</h1><p>Every research agent, what it is testing, the GPUs it used, and who it descends from</p></div><span class="pill">${icon("graph")} drag or swipe to pan · pinch or wheel to zoom</span></div>
+const D_COLS = 4, D_GAP = 44, D_ROOT_GAP = 110, D_ROW_GAP = 96, ORCH_W = 340;
+let pickedLaunch = null;
+function lineageLaunchPick(launches) {
+  if (pickedLaunch && launches.some((l) => l.id === pickedLaunch)) return pickedLaunch;
+  return [...launches].reverse().find((l) => l.mainId)?.id || launches.at(-1)?.id || null;
+}
+const lineageAgents = (launchId) => [...S.agents.values()].filter((a) => a.id.startsWith(launchId + "-"));
+
+function pageLineageShell(sel, launches, mode) {
+  const picks = launches.length > 1 ? `<div class="row launch-picks">${launches.map((l) => `<span class="tag ${l.id === sel?.id ? "on" : ""}" data-launchpick="${l.id}">${l.id.slice(0, 8)}${l.mainId ? " · director" : ""}</span>`).join("")}</div>` : "";
+  const statusRow = `<div class="row"><span><span class="badge b-running"><span class="dot"></span>running</span></span><span><span class="badge b-finished"><span class="dot"></span>finished</span></span><span><span class="badge b-killed"><span class="dot"></span>killed</span></span>${mode === "director" ? `<span><span class="node-ico running" style="width:20px;height:20px">${icon("main")}</span>orchestrator</span>` : `<span><span class="badge b-champion"><span class="dot"></span>pick</span></span>`}</div>`;
+  const edgeRow = mode === "director"
+    ? `<div class="row"><span><i class="ln" style="border-color:var(--edge-child)"></i>spawned</span><span><i class="ln" style="border-color:var(--edge-crossover);border-top-style:dashed"></i>steered / continued</span><span>${icon("doc")} reports</span><span>${icon("findings")} findings</span><span>${gpuChip("L4")}${gpuChip("L40S")}${gpuChip("A100")}${gpuChip("H100")}</span></div>`
+    : `<div class="row"><span><i class="ln" style="border-color:var(--edge-child)"></i>child</span><span><i class="ln" style="border-color:var(--edge-crossover);border-top-style:dashed"></i>crossover</span><span><i class="ln" style="border-color:var(--edge-best)"></i>path to pick</span><span>${gpuChip("L4")}${gpuChip("L40S")}${gpuChip("A100")}${gpuChip("H100")}</span></div>`;
+  const sub = mode === "director"
+    ? "The orchestrator and every agent it spawned — instructions fan out as dashed edges, reports and findings show up as badges"
+    : "Every research agent, what it is testing, the GPUs it used, and who it descends from";
+  return `<div class="page-head"><div><h1>Lineage</h1><p>${sub}</p></div><span class="pill">${icon("graph")} drag or swipe to pan · pinch or wheel to zoom</span></div>
   <div class="graph-shell" id="gshell">
-    <div class="legend">
-      <div class="row"><span><span class="badge b-running"><span class="dot"></span>running</span></span><span><span class="badge b-champion"><span class="dot"></span>pick</span></span><span><span class="badge b-finished"><span class="dot"></span>finished</span></span><span><span class="badge b-killed"><span class="dot"></span>killed</span></span></div>
-      <div class="row"><span><i class="ln" style="border-color:var(--edge-child)"></i>child</span><span><i class="ln" style="border-color:var(--edge-crossover);border-top-style:dashed"></i>crossover</span><span><i class="ln" style="border-color:var(--edge-best)"></i>path to pick</span><span>${gpuChip("L4")}${gpuChip("L40S")}${gpuChip("A100")}${gpuChip("H100")}</span></div>
-    </div>
+    <div class="legend">${statusRow}${edgeRow}${picks}</div>
     <div class="zoom">
       <button type="button" data-z="1.2" aria-label="Zoom in">+</button>
       <button type="button" data-z="${1 / 1.2}" aria-label="Zoom out">−</button>
@@ -899,8 +916,7 @@ function pageLineageShell() {
     <div class="graph-canvas" id="gcanvas"><div class="graph-edges"></div><div class="graph-nodes"></div></div>
   </div>`;
 }
-function layout(heights) {
-  const ags = [...S.agents.values()];
+function layout(heights, ags) {
   const cols = new Map();
   for (const a of ags) { if (!cols.has(a.gen)) cols.set(a.gen, []); cols.get(a.gen).push(a); }
   const pos = new Map();
@@ -914,8 +930,9 @@ function layout(heights) {
   }
   return { pos, gens };
 }
-function championPath() {
-  const path = new Set(); let cur = S.champion;
+function championPath(ags) {
+  const path = new Set(); const ids = new Set(ags.map((a) => a.id));
+  let cur = ids.has(S.champion) ? S.champion : null;
   while (cur && !path.has(cur)) { path.add(cur); const a = S.agents.get(cur); if (!a || !a.parents.length) break;
     cur = a.parents.map((p) => S.agents.get(p)).filter(Boolean).sort((x, y) => (y.best ?? 0) - (x.best ?? 0))[0]?.id; }
   return path;
@@ -935,32 +952,118 @@ function nodeContents(a) {
 
 function drawGraph() {
   const canvas = document.getElementById("gcanvas");
+  const launches = launchList();
+  const selId = lineageLaunchPick(launches);
+  const sel = launches.find((l) => l.id === selId);
+  const ags = selId ? lineageAgents(selId) : [...S.agents.values()];
+  const main = (sel?.mainId && S.agents.get(sel.mainId)) || ags.find((a) => a.id.endsWith("-main"));
+  if (main) { drawDirector(canvas, main, ags.filter((a) => a !== main), selId); return; }
+  drawGA(canvas, ags);
+}
+
+function joinNodes(canvas, all, contentsOf, extraCls) {
   const nodes = d3Graph.select(canvas.querySelector(".graph-nodes"))
     .selectAll(".node")
-    .data([...S.agents.values()], (agent) => agent.id)
+    .data(all, (agent) => agent.id)
     .join((enter) => enter.append("div").attr("data-agent", (agent) => agent.id));
-
   nodes.each(function (agent) {
     const status = agent.id === S.champion ? "champion" : agent.status;
     const entering = !seenNodes.has(agent.id) || this.classList.contains("enter");
-    this.className = `node ${status}${entering ? " enter" : ""}`;
+    this.className = `node ${status}${extraCls ? " " + extraCls(agent) : ""}${entering ? " enter" : ""}`;
     seenNodes.add(agent.id);
-    const contents = nodeContents(agent);
+    const contents = contentsOf(agent);
     if (contents === this.graphContents) return;
     this.innerHTML = contents;
     this.graphContents = contents;
   });
+  return nodes;
+}
+const edgeMarkers = `<defs>${["g", "v", "a"].map((id) => `<marker id="arr-${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${{ g: "var(--edge-child)", v: "var(--edge-crossover)", a: "var(--edge-best)" }[id]}"/></marker>`).join("")}</defs>`;
 
+// Director mode: orchestrator root on top, spawned agents in a centered grid below.
+function drawDirector(canvas, main, subs, launchId) {
+  const ctx = spawnCtx(launchId);
+  const model = S.events.find((e) => e.kind === "agent_spawned" && e.agent_id === main.id)?.payload?.model;
+  const instr = new Map();
+  for (const e of S.events) {
+    const p = e.payload || {};
+    let t = null;
+    if (["main_steer", "main_kill", "continue"].includes(e.kind)) t = p.agent_id;
+    else if (e.kind === "nudge") t = e.agent_id;
+    else if (e.kind === "operator_steer") t = p.target === "main" ? null : p.target;
+    if (t && t.startsWith(launchId + "-") && !t.endsWith("-main")) instr.set(t, (instr.get(t) || 0) + 1);
+  }
+  const repOf = (a) => a.events.filter((e) => e.kind === "report").length;
+  const findOf = (a) => a.events.filter((e) => e.kind === "finding" && e.payload?.kind !== "goal_check").length;
+  const steerTotal = [...instr.values()].reduce((s, n) => s + n, 0);
+  const repTotal = subs.reduce((s, a) => s + repOf(a), 0);
+  const expTotal = subs.reduce((s, a) => s + a.experiments.length, 0);
+
+  subs.sort((x, y) => (x.status === "running" ? 0 : 1) - (y.status === "running" ? 0 : 1) || x.id.localeCompare(y.id));
+
+  const orchContents = () => `<div class="node-top"><div class="node-ico ${esc(main.status)}">${icon("main")}</div>
+      <div class="node-kind">Orchestrator</div>${statusBadge(main)}<span class="node-id" title="${esc(main.id)}">${esc(prettyModel(model))}</span></div>
+    <div class="node-idea">Directs ${subs.length} agents — spawns directions, steers runs, reads reports, submits candidates</div>
+    <div class="node-chips"><span class="chip">${icon("agent")} ${subs.length} agents</span><span class="chip">${icon("swap")} ${steerTotal} steers</span><span class="chip">${icon("doc")} ${repTotal} reports</span><span class="chip">${icon("flask")} ${expTotal} experiments</span></div>
+    <div class="node-foot"><span class="score">${fmtMoney(main.spent)}</span></div>`;
+
+  const subContents = (a) => {
+    const num = a.id.match(/(\d+)$/)?.[1];
+    const rep = repOf(a), fnd = findOf(a), n = instr.get(a.id) || 0;
+    const gpus = Object.entries(a.gpus).sort((x, y) => y[1] - x[1]).map(([g, k]) => gpuChip(g, k)).join("");
+    const live = a.activeGpu ? `<span class="badge b-running pulse">${icon("gpu")} on ${esc(gpuKey(a.activeGpu))}</span>` : "";
+    const act = agentActivity(a);
+    const badges = [rep ? `<span class="chip">${icon("doc")} ${rep} report${rep > 1 ? "s" : ""}</span>` : "", fnd ? `<span class="chip">${icon("findings")} ${fnd} finding${fnd > 1 ? "s" : ""}</span>` : "", a.experiments.length ? `<span class="chip">${icon("flask")} ${a.experiments.length} exp</span>` : "", n ? `<span class="chip">${icon("swap")} ${n} instr</span>` : ""].join("");
+    return `<div class="node-top"><div class="node-ico ${esc(a.status)}">${icon("agent")}</div>
+        <div class="node-kind">Agent ${num ? Number(num) : "?"}</div>${statusBadge(a)}<span class="node-id" title="${esc(a.id)}">${esc(a.id.replace(/^.+-/, ""))}</span></div>
+      <div class="node-idea">${esc(agentTitle(a, ctx, null))}</div>
+      <div class="node-chips">${badges || `<span class="chip faint">no output yet</span>`}</div>
+      <div class="node-foot">${gpus}${live}<span class="score">${act ? ago(act.t, S.now) + " · " : ""}${fmtMoney(a.spent)}</span></div>`;
+  };
+
+  const nodes = joinNodes(canvas, [main, ...subs], (a) => (a === main ? orchContents() : subContents(a)), (a) => (a === main ? "orch" : ""));
   const heights = new Map(nodes.nodes().map((node) => [node.dataset.agent, node.offsetHeight]));
-  const { pos, gens } = layout(heights);
+
+  const pos = new Map();
+  const cols = Math.max(1, Math.min(subs.length, D_COLS));
+  const cx = (cols * NODE_W + (cols - 1) * D_GAP) / 2;
+  pos.set(main.id, { x: cx - ORCH_W / 2, y: 0 });
+  let y = (heights.get(main.id) || 130) + D_ROOT_GAP;
+  for (let i = 0; i < subs.length; i += cols) {
+    const row = subs.slice(i, i + cols);
+    let x = cx - (row.length * NODE_W + (row.length - 1) * D_GAP) / 2;
+    let rowH = 0;
+    for (const a of row) { pos.set(a.id, { x, y }); x += NODE_W + D_GAP; rowH = Math.max(rowH, heights.get(a.id) || 160); }
+    y += rowH + D_ROW_GAP;
+  }
+  nodes.each(function (agent) { const p = pos.get(agent.id); this.style.left = `${p.x}px`; this.style.top = `${p.y}px`; });
+
+  const root = pos.get(main.id), rh = heights.get(main.id) || 0;
+  let edges = "";
+  for (const a of subs) {
+    const t = pos.get(a.id);
+    const x1 = root.x + ORCH_W / 2, y1 = root.y + rh, x2 = t.x + NODE_W / 2, y2 = t.y;
+    const my = (y1 + y2) / 2, mx = (x1 + x2) / 2;
+    edges += `<path d="M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2 - 4}" fill="none" stroke="var(--edge-child)" stroke-width="2" marker-end="url(#arr-g)" opacity=".8"/>`;
+    const n = instr.get(a.id) || 0;
+    if (n) edges += `<path d="M${x1 + 10},${y1} C${x1 + 10},${my} ${x2 + 10},${my} ${x2 + 10},${y2 - 4}" fill="none" stroke="var(--edge-crossover)" stroke-width="1.6" stroke-dasharray="5 5" marker-end="url(#arr-v)" opacity=".85"/><text x="${mx + 12}" y="${my + 14}" class="edge-lbl">steer ×${n}</text>`;
+  }
+  canvas.querySelector(".graph-edges").innerHTML = `<svg class="edges" width="10" height="10">${edgeMarkers}${edges}</svg>`;
+  if (!canvas.style.transform) mountLineageViewport(canvas);
+}
+
+function drawGA(canvas, ags) {
+  const nodes = joinNodes(canvas, ags, nodeContents);
+  const heights = new Map(nodes.nodes().map((node) => [node.dataset.agent, node.offsetHeight]));
+  const { pos, gens } = layout(heights, ags);
   nodes.each(function (agent) {
     const { x, y } = pos.get(agent.id);
     this.style.left = `${x}px`;
     this.style.top = `${y}px`;
   });
-  const cpath = championPath();
+  const cpath = championPath(ags);
   let edges = "";
-  for (const a of S.agents.values()) {
+  for (const a of ags) {
     const to = pos.get(a.id); if (!to) continue;
     for (const pid of a.parents) {
       const from = pos.get(pid); if (!from) continue;
@@ -970,12 +1073,11 @@ function drawGraph() {
       const cross = a.parents.length > 1;
       const stroke = onPath ? "var(--edge-best)" : cross ? "var(--edge-crossover)" : "var(--edge-child)";
       edges += `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 6},${y2}" fill="none" stroke="${stroke}" stroke-width="${onPath ? 3 : 1.8}" ${cross && !onPath ? 'stroke-dasharray="6 5"' : ""} marker-end="url(#arr-${onPath ? "a" : cross ? "v" : "g"})" opacity="${onPath ? 1 : 0.85}"/>`;
-      if (pid === a.parents[0]) edges += `<text x="${mx}" y="${(y1 + y2) / 2 - 6}" text-anchor="middle" style="font-size:11px;fill:${stroke};font-family:var(--sans);font-weight:600">${cross ? "crossover" : "child"}</text>`;
+      if (pid === a.parents[0]) edges += `<text x="${mx}" y="${(y1 + y2) / 2 - 6}" text-anchor="middle" class="edge-lbl" fill="${stroke}">${cross ? "crossover" : "child"}</text>`;
     }
   }
-  const marker = (id, c) => `<marker id="arr-${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`;
   const labels = gens.map((g) => `<div class="gen-label" style="left:${g * (NODE_W + COL_GAP)}px;top:-34px">${g === 0 ? "Generation 0 · seeds" : "Generation " + g}</div>`).join("");
-  canvas.querySelector(".graph-edges").innerHTML = `<svg class="edges" width="10" height="10"><defs>${marker("g", "var(--edge-child)")}${marker("v", "var(--edge-crossover)")}${marker("a", "var(--edge-best)")}</defs>${edges}</svg>${labels}`;
+  canvas.querySelector(".graph-edges").innerHTML = `<svg class="edges" width="10" height="10">${edgeMarkers}${edges}</svg>${labels}`;
   if (pos.size && !canvas.style.transform) mountLineageViewport(canvas);
 }
 
@@ -1065,7 +1167,7 @@ function openDrawer(id, findT) {
   const launchId = a.id.match(LAUNCH_ID)?.[1] || null;
   const ctx = spawnCtx(launchId);
   const model = S.events.find((e) => e.kind === "agent_spawned" && e.agent_id === id)?.payload?.model;
-  const num = a.id.match(/-(\d+)$/)?.[1];
+  const num = a.id.match(/(\d+)$/)?.[1];
   const title = isMain ? `Orchestrator${model ? ` · ${prettyModel(model)}` : ""}` : `Agent ${num ? Number(num) : "?"} — ${agentTitle(a, ctx, model)}`;
   const brief = ctx.spawnBrief[slugOf(directionOf(a))] || null;
   const act = agentActivity(a);
