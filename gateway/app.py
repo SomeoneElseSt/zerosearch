@@ -5,7 +5,8 @@ is a Modal Function (SDK-callable) that enforces, in order:
   killswitch -> dev-tiles-only -> global <=8-GPU
   semaphore (modal.Dict conditional-put slots with leases) -> then runs
   /runs/<agent_id>/<exp_id>/run.py inside the prebuilt image with cityzero-sf
-  read-only at /data, the exp dir at /work, weights read-only at /weights.
+  read-only at /data, the exp dir at /work, weights rw at /weights (model and
+  package caches downloaded by experiments persist there).
 It logs experiment_started/finished events to the hub and returns
 {status, stdout_tail, outputs, cost_usd, ...}.
 
@@ -438,6 +439,14 @@ def _worker(agent_id: str, exp_id: str, tiles: list[str], timeout_s: int,
         "DATA_DIR": DATA_MOUNT,
         "WORK_DIR": str(work_dir),
         "HF_HOME": f"{WEIGHTS_MOUNT}/hf",
+        # /weights is writable in the workers: downloads and pip installs
+        # persist across runs so later experiments reuse them.
+        "HUGGINGFACE_HUB_CACHE": f"{WEIGHTS_MOUNT}/hf/hub",
+        "TORCH_HOME": f"{WEIGHTS_MOUNT}/torch",
+        "XDG_CACHE_HOME": f"{WEIGHTS_MOUNT}/cache",
+        "PIP_CACHE_DIR": f"{WEIGHTS_MOUNT}/pip",
+        # `pip install --user` lands on the volume (user site is on sys.path).
+        "PYTHONUSERBASE": f"{WEIGHTS_MOUNT}/python",
     }
     tiles_arg = ",".join(tiles)
     status, returncode = "ok", 0
@@ -476,6 +485,10 @@ def _worker(agent_id: str, exp_id: str, tiles: list[str], timeout_s: int,
         runs_volume.commit()
     except Exception:
         pass
+    try:
+        weights_volume.commit()  # best effort: keep downloaded models/packages
+    except Exception as error:
+        print(f"weights volume commit failed: {error}")
 
     tail = ""
     try:
@@ -500,7 +513,8 @@ def _worker(agent_id: str, exp_id: str, tiles: list[str], timeout_s: int,
 _WORKER_VOLUMES = {
     DATA_MOUNT: data_volume.with_mount_options(read_only=True),
     RUNS_MOUNT: runs_volume,
-    WEIGHTS_MOUNT: weights_volume.with_mount_options(read_only=True),
+    # Writable: experiments download models/packages/datasets into it.
+    WEIGHTS_MOUNT: weights_volume,
 }
 _WORKER_KWARGS = dict(
     image=experiment_image,
