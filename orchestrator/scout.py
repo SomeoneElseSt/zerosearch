@@ -203,8 +203,9 @@ def format_papers(papers: list[dict]) -> str:
 
 def pick_papers(notes: str, papers: list[dict]) -> str:
     reply = _chat("You pick the most relevant papers for a research population.",
-                  PICK_PROMPT.format(problem=PROBLEM, notes=(notes or "(none)")[:20000],
-                                     papers=format_papers(papers)), max_tokens=3000)
+                  PICK_PROMPT.format(problem=PROBLEM, notes=(notes or "(none)")[:12000],
+                                     papers=format_papers(papers)),
+                  max_tokens=reviewer.MAX_TOKENS + 2000)  # Kimi reasons first; 3000 left no answer
     return (reply or "").strip()
 
 
