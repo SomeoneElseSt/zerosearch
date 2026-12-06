@@ -307,13 +307,13 @@ def adopt_all(orch) -> list:
 def _adopt_one(orch, meta: dict):
     from core import Agent  # late import: resume is imported by core
     agent = Agent(
-        agent_id=meta["id"], prompt="", direction=meta["direction"],
-        skills=meta["skills"], parent_id=meta.get("parent_id"), hub=orch.hub,
+        agent_id=meta["id"], prompt="", direction=meta.get("direction") or "",
+        skills=meta.get("skills") or [], parent_id=meta.get("parent_id"), hub=orch.hub,
         model_id=meta["model_id"], hub_url=orch.hub_url,
         gateway_url=orch.gateway_url, log=orch.log,
-        max_seconds=meta["max_seconds"], launch_id=orch.launch_id,
+        max_seconds=meta.get("max_seconds") or 2700, launch_id=orch.launch_id,
     )
-    agent.started_at = meta["started_at"]
+    agent.started_at = meta.get("started_at") or time.time()
     agent.turns = int(meta.get("turns") or 0)
     agent.nudges = int(meta.get("nudges") or 0)
     agent.sandbox_id = meta["sandbox_id"]

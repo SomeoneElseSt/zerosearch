@@ -27,7 +27,7 @@ needs poselib>=2.0.5 while every glomap build wants poselib<2.0.5, and colmap
 |---|---|
 | torch | 2.7.1+cu128 |
 | torchvision | 0.22.1+cu128 |
-| gsplat | 1.5.3 (kernels precompiled, TORCH_CUDA_ARCH_LIST=8.0;8.6;8.9;9.0 → `/opt/torch_ext/gsplat_cuda`) |
+| gsplat | 1.5.3 (prebuilt kernels for SM 80, 86, 89, and 90 in `/opt/torch_ext/gsplat_cuda`) |
 | pycolmap | 4.2.1 (PyPI wheel, CPU — GPU matching uses the colmap CLI) |
 | numpy | 2.5.5 |
 | scipy | 1.18.1 |
@@ -95,6 +95,21 @@ Mounted at `/weights`; set `HF_HOME=/weights/hf` to use.
 | colmap GPU SIFT extract (20 imgs) | pass — 216,679 keypoints, `--FeatureExtraction.use_gpu 1` | 3.4s |
 | colmap exhaustive_matcher GPU | pass — 190 verified pairs | 2.4s |
 | glomap mapper | pass — registered 5/20, reconstruction exported | 4.7s |
+
+### gsplat startup comparison (fresh L4 sandboxes, 2026-12-06)
+
+Both runs used the same Torch and CUDA versions and rendered 1,024 Gaussians at
+64 × 64. Backend import and the first synchronized render were timed separately.
+
+| Image | Backend import | First render |
+|---|---:|---:|
+| Before direct loading | 124.575s | 0.079s |
+| With direct loading | 0.335s | 0.148s |
+| Empty cache (JIT fallback, SM 89 only) | 259.178s | 0.160s |
+
+The new image loaded the existing binary without rewriting it and produced
+nonzero RGB and alpha. A separate sandbox compiled from an empty cache through
+gsplat's original JIT path and also produced nonzero RGB and alpha.
 
 - colmap 4.x CLI flags renamed: `--FeatureExtraction.use_gpu` /
   `--FeatureMatching.use_gpu` (NOT the 3.x `SiftExtraction.*`/`ImageReader.*`).

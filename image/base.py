@@ -182,6 +182,9 @@ base_image = (
         "chmod +x /opt/zs/glomap && mv /opt/conda/bin/glomap /opt/conda/bin/glomap-real"
         " && ln -s /opt/zs/glomap /opt/conda/bin/glomap"
     )
+    # Load the gsplat binary baked above before entering PyTorch's JIT loader.
+    .add_local_file(str(_IMAGE_DIR / "install_gsplat_fastpath.py"), "/opt/zs/install_gsplat_fastpath.py", copy=True)
+    .run_commands("python /opt/zs/install_gsplat_fastpath.py")
     # so build.py's `from base import ...` resolves inside containers too
     .add_local_python_source("base")
 )
