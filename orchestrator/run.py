@@ -70,17 +70,13 @@ def deploy() -> int:
 
 def resume_rebuild_local(config: dict) -> int:
     """Local read-only reconstruction for `start --resume X --dry-run`:
-    hub HTTP + Dict reads only — no remote call, no writes."""
+    read the committed volumes and launch record, then inspect live sandboxes."""
     here = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, os.path.join(here, "..", "sandbox"))
     sys.path.insert(0, here)
-    if not os.environ.get("ZEROSEARCH_TOKEN"):
-        token_path = os.path.expanduser("~/.config/zerosearch/hub_token")
-        if os.path.exists(token_path):
-            os.environ["ZEROSEARCH_TOKEN"] = open(token_path).read().strip()
     import director
     import resume
-    orch = director.DirectorOrchestrator(config)
+    orch = director.DirectorOrchestrator({**config, "_local_resume": True})
     print(resume.reconstruct(orch))
     orch._log_adoption_plan()
     return 0

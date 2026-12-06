@@ -23,7 +23,8 @@ RUNS_DIR = Path("/runs")
 STATE_DICT_NAME = "zerosearch-hub-state"
 AGENTS_SNAPSHOT = "agents.json"
 RUNS_VOLUME_NAME = "zerosearch-runs"
-AGENT_SEQ_RE = re.compile(r"-(\d{3})$")
+HUB_VOLUME_NAME = "zerosearch-hub"
+AGENT_SEQ_RE = re.compile(r"-w?(\d+)$")
 SESSIONS_LS = ("ls -t /root/.pi/agent/sessions/*/*.jsonl "
                "/root/.pi/agent/sessions/*.jsonl 2>/dev/null | head -1")
 # Kill the driver FIRST (SIGTERM; its own shutdown path terminates pi), give
@@ -69,6 +70,11 @@ def direction_for_resume(dir_id: str) -> dict:
     return {"id": dir_id or "resumed", "title": dir_id or "resumed", "brief": ""}
 
 
+def direction_slug(title: str) -> str:
+    cleaned = "".join(c if c.isalnum() else "-" for c in title.lower())
+    return "-".join(part for part in cleaned.split("-") if part) or "direction"
+
+
 # --------------------------------------------------------------- snapshot ----
 
 def snapshot_path(orch) -> Path:
@@ -89,6 +95,7 @@ def save_snapshot(orch) -> None:
             "dedupe": orch.dedupe_state() if hasattr(orch, "dedupe_state") else {},
             "review": orch.review_state() if hasattr(orch, "review_state") else {},
             "scout": orch.scout_state() if hasattr(orch, "scout_state") else {},
+            "portfolio": orch.portfolio_state() if hasattr(orch, "portfolio_state") else {},
             "config": {
                 "population": orch.population_size,
                 "model_ids": orch.model_ids,
@@ -102,6 +109,9 @@ def save_snapshot(orch) -> None:
                     "session_id": a.session_id, "state": a.state,
                     "started_at": a.started_at, "max_seconds": a.max_seconds,
                     "direction_id": (a.direction or {}).get("id", ""),
+                    "direction": a.direction,
+                    "paused_at": getattr(a, "paused_at", 0),
+                    "last_running_at": getattr(a, "last_running_at", 0),
                     "turns": a.turns, "nudges": a.nudges,
                 }
                 for a in orch.agents.values()
@@ -118,21 +128,65 @@ def save_snapshot(orch) -> None:
 
 
 def _load_snapshot(orch) -> dict:
+    """agents.json from the local /runs mount, else from the runs volume.
+
+    Every failure is recorded on orch._snapshot_source: a missing mount, a
+    corrupt local file and an unreachable volume must never silently
+    look like a launch with no agents.
+    """
+    local_error = "local missing"
+    if getattr(orch, "_local_resume", False):
+        local_error = "local inspection"
+    else:
+        try:
+            data = json.loads(snapshot_path(orch).read_text())
+            if isinstance(data, dict):
+                orch._snapshot_source = "local"
+                return data
+            local_error = "local invalid"
+        except OSError:
+            pass
+        except ValueError:
+            local_error = "local corrupt"
     try:
-        return json.loads(snapshot_path(orch).read_text())
-    except OSError:
-        pass  # local dry-run: /runs is not mounted, fall through to the volume
-    except json.JSONDecodeError:
-        return {}
-    try:
-        data = b"".join(modal.Volume.from_name(RUNS_VOLUME_NAME).read_file(
+        raw = b"".join(modal.Volume.from_name(RUNS_VOLUME_NAME).read_file(
             f"{orch.launch_id}/{AGENTS_SNAPSHOT}"))
-        return json.loads(data)
-    except Exception:
+        data = json.loads(raw)
+    except Exception as error:
+        orch._snapshot_source = (f"{local_error}; volume unavailable "
+                                 f"({type(error).__name__})")
         return {}
+    if not isinstance(data, dict):
+        orch._snapshot_source = f"{local_error}; volume invalid"
+        return {}
+    orch._snapshot_source = f"{local_error}; volume"
+    return data
 
 
 # ----------------------------------------------------------- reconstruction --
+
+def _resume_events(orch) -> tuple[list[dict], str]:
+    events = orch.hub.events(limit=0)
+    prefix = f"{orch.launch_id}-"
+    events = [ev for ev in events if str(ev.get("agent_id") or "").startswith(prefix)]
+    if events or not getattr(orch, "_local_resume", False):
+        return events, "hub"
+    try:
+        raw = b"".join(modal.Volume.from_name(HUB_VOLUME_NAME).read_file("events.jsonl"))
+    except Exception as error:
+        return [], f"hub volume unavailable ({type(error).__name__})"
+    prefix_bytes = prefix.encode()
+    for line in raw.splitlines():
+        if prefix_bytes not in line:
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and str(ev.get("agent_id") or "").startswith(prefix):
+            events.append(ev)
+    return events, "hub volume"
+
 
 def reconstruct(orch) -> str:
     """Fill orch's derived state from durable sources. Returns a summary string."""
@@ -143,8 +197,10 @@ def reconstruct(orch) -> str:
     snap_cfg = snap.get("config") or {}
     snap_agents = snap.get("agents") or {}
 
-    events = orch.hub.events(limit=0)
+    events, event_source = _resume_events(orch)
     spawned: dict[str, dict] = {}
+    assigned_families = {}
+    briefs_by_direction = {}
     first_t = None
     for ev in sorted(events, key=lambda e: str(e.get("t") or "")):
         t = _parse_t(ev.get("t"))
@@ -154,13 +210,21 @@ def reconstruct(orch) -> str:
         if not aid.startswith(prefix):
             continue
         kind, p = ev.get("kind"), ev.get("payload") or {}
-        if kind == "agent_spawned":
-            m = AGENT_SEQ_RE.search(aid)
-            if m:
-                orch.seq = max(orch.seq, int(m.group(1)))
+        if kind == "main_spawn" and aid == f"{lid}-main":
+            title = str(p.get("title") or "untitled")
+            briefs_by_direction[direction_slug(title)] = {
+                "title": title, "brief": str(p.get("brief") or "")}
+        elif kind == "agent_family":
+            assigned_families[aid] = p.get("family")
+        elif kind == "agent_spawned":
+            direction_id = str(p.get("direction") or "")
+            direction = direction_for_resume(direction_id)
+            direction.update(briefs_by_direction.get(direction_id) or {})
+            if p.get("family"):
+                direction["family"] = p["family"]
             spawned[aid] = {
                 "id": aid,
-                "direction_id": str(p.get("direction") or ""),
+                "direction_id": direction_id, "direction": direction,
                 "model_id": str(p.get("model") or ""),
                 "parent_id": ev.get("parent_id"),
                 "started_at": t or time.time(),
@@ -170,6 +234,7 @@ def reconstruct(orch) -> str:
             }
         elif kind in ("agent_finished", "agent_killed") and aid in spawned:
             spawned[aid]["state"] = "terminal"
+            spawned[aid]["finished_at"] = t
 
     # Snapshot wins for per-agent liveness data (sandbox/session ids, turns,
     # paused state).
@@ -187,7 +252,8 @@ def reconstruct(orch) -> str:
         })
         spawned[aid].update({k: meta.get(k) for k in
                              ("sandbox_id", "session_id", "turns", "nudges",
-                              "started_at", "max_seconds")
+                              "started_at", "max_seconds", "direction", "paused_at",
+                              "last_running_at")
                              if meta.get(k) not in (None, "")})
         if meta.get("state") in ("done", "killed", "error", "stopped"):
             spawned[aid]["state"] = "terminal"
@@ -196,9 +262,11 @@ def reconstruct(orch) -> str:
             spawned[aid]["state"] = "paused"
 
     # Config: snapshot > launch record > defaults.
+    launch_ok = False
     try:
         st = modal.Dict.from_name(STATE_DICT_NAME)
         launch_rec = st.get(f"launch:{lid}") or {}
+        launch_ok = bool(launch_rec)
     except Exception:
         launch_rec = {}
     if not explicit.get("population"):
@@ -206,10 +274,12 @@ def reconstruct(orch) -> str:
                                    or launch_rec.get("population")
                                    or orch.population_size)
     if not explicit.get("deadline_epoch"):
-        orch.deadline = float(launch_rec.get("deadline") or orch.deadline)
+        orch.deadline = float(snap_cfg.get("deadline_epoch")
+                              or launch_rec.get("deadline") or orch.deadline)
     if not explicit.get("agent_max_seconds"):
         orch.agent_max_seconds = int(
-            snap_cfg.get("agent_max_seconds") or orch.agent_max_seconds)
+            snap_cfg.get("agent_max_seconds") or launch_rec.get("agent_max_seconds")
+            or orch.agent_max_seconds)
     if not explicit.get("model_ids"):
         seen, ids = set(), []
         for ev in events:
@@ -219,25 +289,37 @@ def reconstruct(orch) -> str:
                 if mid and mid not in seen:
                     seen.add(mid)
                     ids.append(mid)
-        orch.model_ids = snap_cfg.get("model_ids") or ids or orch.model_ids
+        orch.model_ids = snap_cfg.get("model_ids") or ids or launch_rec.get("model_ids") or orch.model_ids
 
-    orch.started_at = float(snap.get("started_at") or first_t or orch.started_at)
+    orch.started_at = float(snap.get("started_at") or launch_rec.get("started_at")
+                            or first_t or orch.started_at)
     if snap.get("seq"):
         orch.seq = max(orch.seq, int(snap["seq"]))
 
+    for aid, meta in spawned.items():
+        match = AGENT_SEQ_RE.search(aid)
+        if match:
+            orch.seq = max(orch.seq, int(match.group(1)))
+        direction = meta.get("direction") or direction_for_resume(meta["direction_id"])
+        if not direction.get("family") and assigned_families.get(aid):
+            direction["family"] = assigned_families[aid]
+        meta["direction"] = direction
     live = [m for m in spawned.values() if m["state"] in ("running", "paused")]
-    for m in live:
-        m["direction"] = direction_for_resume(m["direction_id"])
     orch._resume_live = live
     orch._resume_terminal = [m for m in spawned.values() if m["state"] == "terminal"]
 
+    sources = (f"agents.json: {getattr(orch, '_snapshot_source', 'none')}, "
+               f"{len(events)} events ({event_source}), "
+               f"launch record: {'ok' if launch_ok else 'unavailable'}")
+    if not spawned and not events and not launch_rec:
+        sources += "  WARNING: no durable source reachable or launch not found"
     return (
         f"resume {lid}: {len(spawned)} agents ({len(live)} live "
         f"[{len([m for m in live if m['state'] == 'paused'])} paused], "
         f"{len(orch._resume_terminal)} terminal), pop={orch.population_size} "
         f"seq={orch.seq} started={time.strftime('%H:%MZ', time.gmtime(orch.started_at))} "
         f"deadline={time.strftime('%H:%MZ', time.gmtime(orch.deadline))} "
-        f"models={len(orch.model_ids)} sources=[agents.json, {len(events)} events, launch record]"
+        f"models={len(orch.model_ids)} sources=[{sources}]"
     )
 
 
@@ -248,7 +330,7 @@ def _sandbox_index() -> dict[str, dict]:
     sandboxes carrying /etc/zs.json. The running driver's argv is the only
     durable source of the original --max-seconds."""
     try:
-        app = modal.App.lookup(pi_sandbox.APP_NAME, create_if_missing=True)
+        app = modal.App.lookup(pi_sandbox.APP_NAME)
         sandboxes = list(modal.Sandbox.list(app_id=app.app_id))
     except Exception:
         return {}
@@ -335,8 +417,10 @@ def _adopt_one(orch, meta: dict):
     if agent.adopt(session_path=meta.get("session_path") or "", resume_prompt=not paused):
         if paused:
             agent.state = "paused"
-            agent.paused_at = time.time()
+            agent.paused_at = meta.get("paused_at") or time.time()
             agent.pause_reason = "adopted paused"
+            agent.last_running_at = (meta.get("last_running_at") or meta.get("paused_at")
+                                     or agent.started_at)
         return agent
     return None
 

@@ -20,7 +20,8 @@ A report ENDS that agent's work: it is paused (sandbox and Pi session kept alive
   - `zs continue --agent <id> --message <m>`: keep its context and give it the next instruction. Prefer this when the agent's context is valuable (it knows the data, the failures, the paths).
   - `zs stop --agent <id> --reason <r>`: retire it (session saved, sandbox terminated) when it is done, stuck or off-direction.
   - Do nothing: it is stopped automatically after 10 minutes paused.
-- `zs spawn --title .. --brief .. [--model ..]`: a FRESH agent with no inherited context. Use it for a new direction rather than continue; use continue when you want the same agent to build on what it already knows. Point new agents at other agents' results by id/path under /runs.
+- `zs spawn --title .. --brief .. [--family ..] [--model ..]`: a FRESH agent with no inherited context. Use it for a new direction rather than continue; use continue when you want the same agent to build on what it already knows. Point new agents at other agents' results by id/path under /runs.
+- Use `--family <slug>` to label the underlying approach, reusing slugs for variants. The portfolio counts each sub-agent that ran in the last hour and asks for a different family on the next spawn when one exceeds 50%.
 - `zs steer --agent .. --message ..` only reaches a running agent mid-turn (stuck, looping, ignoring the deliverable, missing a known result) — a paused agent needs continue, not steer.
 - `zs kill --agent .. --reason ..` hard-kills an agent's sandbox immediately.
 - Score a promising result on hidden tiles with `zs verify --agent .. --exp-id ..`. This costs an A100 run (~$3-5): use it on results you believe are real, not on everything. The verdict comes back later as an event.
@@ -30,7 +31,7 @@ A report ENDS that agent's work: it is paused (sandbox and Pi session kept alive
 - Every 30 min a [Literature scout] brings published methods relevant to the current bottleneck; consider testing the most promising as contrarian/explorative agents.
 
 # Your tools
-- `zs spawn --title .. --brief .. [--model ..]`, `zs continue --agent .. --message ..`, `zs steer --agent .. --message ..`, `zs stop --agent .. --reason ..`, `zs kill --agent .. --reason ..`, `zs verify --agent .. --exp-id ..`
+- `zs spawn --title .. --brief .. [--family ..] [--model ..]`, `zs continue --agent .. --message ..`, `zs steer --agent .. --message ..`, `zs stop --agent .. --reason ..`, `zs kill --agent .. --reason ..`, `zs verify --agent .. --exp-id ..`
 - `zs agents`, `zs archive search ..`, `zs events --kind ..`, `zs leaderboard`, `zs budget`
 - `zs shared ls` / `zs shared get <name>`: files under /runs/shared (written by other agents or the operator). A sandbox does NOT see files added to the volume after it started, so read them through the hub instead of the mount.
 - `zs runs ls --agent .. --exp ..` / `zs runs get --agent .. --exp .. --path .. [-o local]`: read any agent's run outputs through the hub (same visibility limit: use this instead of /runs directly).

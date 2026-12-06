@@ -15,6 +15,7 @@ sys.path.insert(0, str(HERE.parent / "sandbox"))
 import briefs  # noqa: E402
 import core  # noqa: E402
 import director  # noqa: E402
+import portfolio  # noqa: E402
 import resume  # noqa: E402
 
 LAUNCH = "L"
@@ -126,6 +127,7 @@ def test_forward_reports():
     assert "GPS prior helps" in text, text
     assert "llm_429" not in text, text
     assert "[Status]" in text, text
+    assert "Portfolio (last 60 min):" in text, text
     orch._forward_reports()
     assert len(main.sent) == 1, "reports must be deduped"
     return "forward_reports: 2 events batched into 1 message, legacy 429 skipped, deduped"
@@ -501,6 +503,112 @@ def test_snapshot_volume_fallback():
     return "snapshot: falls back to the runs volume when /runs is not mounted (local dry-run)"
 
 
+def test_snapshot_corrupt_local_falls_back_to_volume():
+    import json as _json
+    import tempfile
+    import types
+
+    orch = make_orchestrator({})
+    orch.launch_id = LIVE
+
+    class StubVolume:
+        def read_file(self, path):
+            assert path == f"{LIVE}/agents.json", path
+            return [_json.dumps({"launch_id": LIVE, "agents": {}}).encode()]
+
+    stub_modal = types.SimpleNamespace(
+        Dict=types.SimpleNamespace(from_name=lambda name: {}),
+        Volume=types.SimpleNamespace(from_name=lambda name: StubVolume()))
+    original_path, original_modal = resume.snapshot_path, resume.modal
+    with tempfile.TemporaryDirectory() as tmp:
+        corrupt = Path(tmp) / "agents.json"
+        corrupt.write_text("{not json")
+        resume.snapshot_path = lambda o: corrupt
+        resume.modal = stub_modal
+        try:
+            data = resume._load_snapshot(orch)
+        finally:
+            resume.snapshot_path, resume.modal = original_path, original_modal
+    assert data == {"launch_id": LIVE, "agents": {}}, data
+    assert "local corrupt" in orch._snapshot_source, orch._snapshot_source
+    assert "volume" in orch._snapshot_source, orch._snapshot_source
+    return "snapshot: a corrupt local agents.json still falls back to the runs volume"
+
+
+def test_reconstruct_reports_unreachable_sources():
+    import types
+
+    orch = make_orchestrator({})
+    orch.launch_id = LIVE
+
+    class ExplodingVolume:
+        def read_file(self, path):
+            raise RuntimeError("no credentials")
+
+    class ExplodingDict:
+        def get(self, key, default=None):
+            raise RuntimeError("no credentials")
+
+    stub_modal = types.SimpleNamespace(
+        Dict=types.SimpleNamespace(from_name=lambda name: ExplodingDict()),
+        Volume=types.SimpleNamespace(from_name=lambda name: ExplodingVolume()))
+    original_path, original_modal = resume.snapshot_path, resume.modal
+    resume.snapshot_path = lambda o: Path("/nonexistent-launch/agents.json")
+    resume.modal = stub_modal
+    try:
+        summary = resume.reconstruct(orch)
+    finally:
+        resume.snapshot_path, resume.modal = original_path, original_modal
+    assert "0 agents" in summary, summary
+    assert "volume unavailable" in summary, summary
+    assert "no durable source reachable" in summary, summary
+    return "resume summary: an unreachable snapshot/launch record is reported, not a silent 0"
+
+
+def test_local_resume_uses_committed_volumes():
+    import json
+    from unittest.mock import patch
+
+    orch = make_orchestrator({})
+    orch._local_resume = True
+    orch.launch_id = LIVE
+    running_id, finished_id = f"{LIVE}-w054", f"{LIVE}-w055"
+    saved = {
+        "launch_id": LIVE,
+        "agents": {running_id: {"state": "paused", "direction_id": "survey"}},
+    }
+    events = [
+        event("agent_spawned", finished_id, {"direction": "example"}),
+        event("agent_finished", finished_id, {}, t="2026-01-01T00:00:20Z"),
+        event("agent_spawned", "unrelated-w777", {}),
+    ]
+    volume_files = {
+        ("zerosearch-runs", f"{LIVE}/agents.json"): json.dumps(saved),
+        ("zerosearch-hub", "events.jsonl"): "\n".join(map(json.dumps, events)),
+    }
+
+    class Volume:
+        def __init__(self, name):
+            self.name = name
+
+        def read_file(self, path):
+            return [volume_files[self.name, path].encode()]
+
+    launch = {"population": 14, "deadline": 1_800_000_000, "model_ids": ["model-a"]}
+    with (
+        patch.object(resume.modal.Volume, "from_name", side_effect=Volume),
+        patch.object(resume.modal.Dict, "from_name", return_value={f"launch:{LIVE}": launch}),
+        patch.object(resume, "snapshot_path", side_effect=AssertionError("local mount read")),
+    ):
+        summary = resume.reconstruct(orch)
+    assert "2 agents (1 live [1 paused], 1 terminal)" in summary, summary
+    assert "seq=55" in summary and "pop=14" in summary, summary
+    assert "2 events (hub volume)" in summary and "launch record: ok" in summary, summary
+    assert orch._resume_live[0]["id"] == running_id
+    assert orch.deadline == launch["deadline"]
+    return "local resume: committed snapshot, historical hub events, sequence and launch config restored"
+
+
 def test_adopt_tolerates_incomplete_snapshot():
     import json as _json
     import tempfile
@@ -665,6 +773,113 @@ def test_portfolio_footer():
     assert "VGGT windows x2" in footer, footer
     assert "best metric trend: registered 0.42 -> 0.48" in footer, footer
     return "footer: portfolio family counts + last review trend"
+
+
+def test_portfolio_window():
+    now = 50_000
+    seen = {"a": ("survey", now), "b": ("survey", now - 3600),
+            "c": ("mapping", now - 30), "d": ("mapping", now - 3601)}
+    counts = portfolio.counts_by_family(portfolio.window_families(seen, now).values())
+    assert counts == {"survey": 2, "mapping": 1}, counts
+    assert portfolio.share(counts, "survey") == 2 / 3
+    assert portfolio.footer_line(counts) == (
+        "Portfolio (last 60 min): survey 2/3 (67%) > 50% target | mapping 1")
+    assert portfolio.over_target({"survey": 1, "mapping": 1}) is None
+    orch = make_orchestrator({})
+    sub = orch.agents[SUB_ID]
+    sub.direction["family"] = "survey"
+    sub.last_running_at = time.time() - 10
+    orch._portfolio_seen[SUB_ID] = ("survey", sub.last_running_at)
+    assert orch._portfolio_counts() == {"survey": 1}
+    sub.state = "paused"
+    assert orch._portfolio_counts() == {"survey": 1}
+    sub.last_running_at -= 3600
+    orch._portfolio_seen[SUB_ID] = ("survey", sub.last_running_at)
+    assert orch._portfolio_counts() == {}
+    return "portfolio: exact last-hour boundary, paused history, deduplication and 50% target"
+
+
+def test_portfolio_crossing_and_override():
+    from unittest.mock import patch
+
+    orch = make_orchestrator({})
+    orch.population_size = 4
+    main = orch.agents[MAIN_ID]
+    orch.agents[SUB_ID].direction["family"] = "survey"
+    orch._check_portfolio()
+    assert "next spawn must use a different family from survey" in main.sent[-1]["message"]
+    assert "survey 1/1 (100%)" in orch._report_footer()
+
+    def start(agent):
+        agent.state = "running"
+        return True
+
+    with patch.object(core.Agent, "start", start):
+        orch._main_spawn_command(main, {"title": "Another survey", "brief": "A variant",
+                                        "family": "Survey"})
+        orch._main_spawn_command(main, {"title": "Map", "family": "mapping"})
+        orch._main_spawn_command(main, {"title": "Sample", "family": "sampling"})
+    spawned = orch.agents[f"{LAUNCH}-w001"]
+    assert spawned.direction["family"] == "survey" and spawned.state == "running"
+    assert "one-line justification to main_notes.md" in orch._take_acks()
+    events = [e["payload"] for e in orch.hub.posted if e["kind"] == "portfolio"]
+    assert events == [
+        {"family": "survey", "share": 1.0, "overridden": False, "over_target": True},
+        {"family": "survey", "share": 1.0, "overridden": True, "over_target": True},
+        {"family": "survey", "share": 0.5, "overridden": False, "over_target": False},
+    ], events
+    return "portfolio: warns on majority, allows override, and publishes crossings in both directions"
+
+
+def test_portfolio_family_lookup_failure():
+    from unittest.mock import patch
+
+    orch = make_orchestrator({})
+    sub = orch.agents[SUB_ID]
+    sub.direction["brief"] = "Try a different sampling strategy"
+    with patch.object(director.reviewer, "chat", return_value=None) as chat:
+        orch._backfill_portfolio([sub])
+        orch._backfill_portfolio([sub])
+    assert sub.direction["family"] == "unknown"
+    assert chat.call_count == 1
+    assert sub.direction["brief"] in chat.call_args.args[1]
+    assert orch.portfolio_state()["seen"][SUB_ID][0] == "unknown"
+    assert {"kind": "agent_family", "agent_id": SUB_ID, "payload": {"family": "unknown"}} in orch.hub.posted
+    return "portfolio: a failed reviewer call persists unknown and does not retry on backfill"
+
+
+def test_zs_portfolio_commands():
+    import contextlib
+    import io
+    import json
+    from unittest.mock import patch
+
+    from test_zs_upload import load_zs
+
+    zs = load_zs()
+    with (
+        patch.object(zs, "post_event", return_value=0) as post,
+        patch.object(sys, "argv", ["zs", "spawn", "--title", "Survey", "--brief", "Sample",
+                                    "--family", "sampling"]),
+    ):
+        assert zs.main() == 0
+    assert post.call_args.args == (
+        "main_spawn", {"title": "Survey", "brief": "Sample", "model": "", "family": "sampling"})
+
+    responses = [
+        (200, {"agents": [{"agent_id": SUB_ID}, {"agent_id": SUB2_ID}]}),
+        (200, {"events": [event("agent_spawned", SUB_ID, {"family": "sampling"})]}),
+        (200, {"events": [event("agent_family", SUB2_ID, {"family": "survey"})]}),
+    ]
+    output = io.StringIO()
+    with (
+        patch.object(zs, "hub", side_effect=responses),
+        patch.object(sys, "argv", ["zs", "agents"]),
+        contextlib.redirect_stdout(output),
+    ):
+        assert zs.main() == 0
+    assert [a["family"] for a in json.loads(output.getvalue())["agents"]] == ["sampling", "survey"]
+    return "zs portfolio: spawn forwards the family and agents shows new and backfilled families"
 
 
 def test_reviewer_live():
@@ -899,9 +1114,14 @@ def main():
               test_main_respawn, test_restart_prompt, test_subagent_prompt,
               test_resume_dedupe, test_dedupe_snapshot, test_no_budget_kill,
               test_resume_live_launch_shape, test_deprecated_mode_flag_still_parses,
-              test_snapshot_volume_fallback, test_adopt_tolerates_incomplete_snapshot,
+              test_snapshot_volume_fallback, test_snapshot_corrupt_local_falls_back_to_volume,
+              test_reconstruct_reports_unreachable_sources, test_local_resume_uses_committed_volumes,
+              test_adopt_tolerates_incomplete_snapshot,
               test_continue_relaunches_dead_pi, test_driver_queueing,
-              test_review_input_builder, test_portfolio_footer, test_reviewer_live,
+              test_review_input_builder, test_portfolio_footer, test_portfolio_window,
+              test_portfolio_crossing_and_override, test_portfolio_family_lookup_failure,
+              test_zs_portfolio_commands,
+              test_reviewer_live,
               test_review_timing, test_scout_parsing_and_selection, test_scout_cadence,
               test_scout_delivery, test_scout_live, test_log_per_process_filename,
               test_problem_line_detection_and_forwarding,

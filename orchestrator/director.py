@@ -22,6 +22,7 @@ import modal
 
 import briefs
 import core
+import portfolio
 import resume
 import reviewer
 import scout
@@ -75,11 +76,6 @@ def event_key(event: dict) -> tuple:
             json.dumps(event.get("payload") or {}, sort_keys=True))
 
 
-def slug(title: str) -> str:
-    cleaned = "".join(c if c.isalnum() else "-" for c in title.lower())
-    return "-".join(part for part in cleaned.split("-") if part) or "direction"
-
-
 def compact(text: str) -> str:
     return " ".join(str(text or "").split())
 
@@ -108,6 +104,9 @@ class DirectorOrchestrator(core.Orchestrator):
         self._suggested_papers: list[str] = []
         self._next_scout = time.time() + scout.FIRST_SCOUT_SECONDS
         self._scout_thread: threading.Thread | None = None
+        # Recent activity retained for agents no longer attached after adoption.
+        self._portfolio_seen: dict[str, tuple[str, float]] = {}
+        self._portfolio_dominant: str | None = None
 
     # ---- identity helpers ----------------------------------------------
 
@@ -386,6 +385,64 @@ class DirectorOrchestrator(core.Orchestrator):
         self._next_review = max(time.time() + reviewer.FIRST_REVIEW_SECONDS,
                                 last + reviewer.REVIEW_INTERVAL_SECONDS)
 
+    def _portfolio_activity(self, now: float) -> dict[str, tuple[str, float]]:
+        seen = self._portfolio_seen.copy()
+        for agent in self.agents.copy().values():
+            if agent.id == self._main_id():
+                continue
+            family = agent.direction.get("family") or portfolio.UNKNOWN_FAMILY
+            stamp = now if agent.state == "running" else getattr(agent, "last_running_at", 0)
+            if stamp >= seen.get(agent.id, ("", 0))[1]:
+                seen[agent.id] = family, stamp
+        return seen
+
+    def portfolio_state(self) -> dict:
+        now = time.time()
+        seen = self._portfolio_activity(now)
+        return {"seen": {aid: seen[aid] for aid in portfolio.window_families(seen, now)},
+                "dominant": self._portfolio_dominant}
+
+    def _classify_families(self, directions: dict[str, dict]) -> dict[str, str]:
+        known = {family for family, _ in self._portfolio_seen.values()}
+        known.update(a.direction.get("family") for a in self.agents.copy().values())
+        known.update(m.get("direction", {}).get("family")
+                     for m in self._resume_live + self._resume_terminal)
+        known.update(d.get("family") for d in directions.values())
+        items = [(aid, d.get("title") or aid, d.get("brief") or "")
+                 for aid, d in directions.items() if not d.get("family")]
+        return reviewer.classify_families(
+            items, sorted(known - {None, "", portfolio.UNKNOWN_FAMILY}), log=self.log)
+
+    def _portfolio_event(self, family: str, share: float, *, overridden: bool,
+                         agent_id: str = "") -> None:
+        self.hub.event("portfolio", agent_id=agent_id or self._main_id(), payload={
+            "family": family, "share": share, "overridden": overridden,
+            "over_target": share > portfolio.TARGET_SHARE})
+
+    def _portfolio_counts(self) -> dict[str, int]:
+        now = time.time()
+        seen = portfolio.window_families(self._portfolio_activity(now), now)
+        return portfolio.counts_by_family(seen.values())
+
+    def _check_portfolio(self) -> tuple[dict[str, int], str | None]:
+        counts = self._portfolio_counts()
+        dominant = portfolio.over_target(counts)
+        previous = self._portfolio_dominant
+        if dominant == previous:
+            return counts, dominant
+        self._portfolio_dominant = dominant
+        if previous:
+            self._portfolio_event(previous, portfolio.share(counts, previous), overridden=False)
+        if dominant:
+            share = portfolio.share(counts, dominant)
+            self._portfolio_event(dominant, share, overridden=False)
+            self._tell_main(portfolio.footer_line(counts) + "\n" + self._portfolio_instruction(dominant))
+        return counts, dominant
+
+    def _portfolio_instruction(self, family: str) -> str:
+        return (f"Your next spawn must use a different family from {family}. "
+                "Set its approach with `zs spawn --family <slug>`.")
+
     def _restore_snapshot_state(self) -> None:
         """Read the FINAL snapshot after the handoff: the previous process may have
         saved handled keys while we were starting up."""
@@ -397,6 +454,10 @@ class DirectorOrchestrator(core.Orchestrator):
                      f"{len(self._report_seen)} report(s) already handled")
         self.restore_review_state(snapshot.get("review") or {})
         self.restore_scout_state(snapshot.get("scout") or {})
+        state = snapshot.get("portfolio") or {}
+        self._portfolio_seen = {aid: (family, stamp)
+                                for aid, (family, stamp) in (state.get("seen") or {}).items()}
+        self._portfolio_dominant = state.get("dominant")
 
     def _since(self, last: str | None, first_poll: bool) -> str | None:
         """Hub `since` is exclusive: overlap + key dedupe never drops same-second events.
@@ -467,7 +528,10 @@ class DirectorOrchestrator(core.Orchestrator):
         model = str(payload.get("model") or "")
         if model not in self.model_ids:
             model = self.model_ids[self.seq % len(self.model_ids)] if self.model_ids else ""
-        direction = {"id": slug(title), "title": title, "brief": brief}
+        direction = {"id": resume.direction_slug(title), "title": title, "brief": brief,
+                     "family": portfolio.normalize_family(payload.get("family"))}
+        if not direction["family"]:
+            direction["family"] = self._classify_families({agent_id: direction})[agent_id]
         prompt = briefs.format_subagent_prompt(
             agent_id=agent_id, direction=direction, problem=self.problem,
             deadline=self._deadline_text())
@@ -482,12 +546,21 @@ class DirectorOrchestrator(core.Orchestrator):
             self._reply_main(main, f"Spawn failed for {agent_id}: "
                                    f"{agent.stop_reason[:300]}")
             return
+        counts, dominant = self._check_portfolio()
         self.agents[agent.id] = agent
+        family = direction["family"]
         self.hub.event("agent_spawned", agent_id=agent.id, parent_id=None, payload={
-            "direction": direction["id"], "skills": [], "model": model})
+            "direction": direction["id"], "skills": [], "model": model, "family": family})
+        ack = f"Spawned {agent_id} (model {model}) on '{title}' [family: {family}]"
+        if family == dominant:
+            share = portfolio.share(counts, family)
+            self.log(f"[{agent.id}] portfolio override: {family} was at {share:.0%}")
+            self._portfolio_event(family, share, overridden=True, agent_id=agent.id)
+            ack += ". Append a one-line justification to main_notes.md for this portfolio override."
+        self._check_portfolio()
         self._persist_agents()
         self._start_supervise(agent)
-        self._ack(f"Spawned {agent_id} (model {model}) on '{title}'")
+        self._ack(ack)
 
     def _main_continue_command(self, main: core.Agent, payload: dict) -> None:
         agent_id = str(payload.get("agent_id") or "")
@@ -624,20 +697,25 @@ class DirectorOrchestrator(core.Orchestrator):
             lines.append("[Choices] zs continue --agent <id> --message <m> (keep its context) "
                          "| zs stop --agent <id> --reason <r> (retire it) | "
                          "zs spawn --title .. --brief .. (fresh direction)")
-        return "\n".join(lines + [self._status_footer()])
+        counts = self._portfolio_counts()
+        dominant = portfolio.over_target(counts)
+        lines.extend([self._status_footer(), portfolio.footer_line(counts)])
+        if dominant:
+            lines.append(self._portfolio_instruction(dominant))
+        return "\n".join(lines)
 
     def _status_footer(self) -> str:
         running = [a.id for a in self._running_subagents()]
         paused = [a.id for a in self._paused_subagents()]
         free = max(0, self.population_size - len(running) - len(paused))
         hours = max(0.0, (self.deadline - time.time()) / 3600)
-        portfolio = reviewer.portfolio([
+        active_directions = reviewer.portfolio([
             {"id": a.id, "title": (a.direction or {}).get("title") or a.id}
             for a in self._subagents()])
         trend = self._last_review_trend or "n/a"
         return (f"[Status] running: {', '.join(running) or 'none'} | "
                 f"paused: {', '.join(paused) or 'none'} | free slots: {free} | "
-                f"Portfolio: {portfolio} | best metric trend: {trend} | "
+                f"Portfolio: {active_directions} | best metric trend: {trend} | "
                 f"{hours:.1f}h to deadline")
 
     def _handle_report_event(self, agent_id: str) -> None:
@@ -785,12 +863,36 @@ class DirectorOrchestrator(core.Orchestrator):
 
     def _adopt_resumed(self) -> None:
         adopted = resume.adopt_all(self)
+        self._backfill_portfolio(adopted)
         for agent in adopted:
             if agent.state == "paused":
                 continue  # keep it paused: it waits for the main agent's decision
             self._start_supervise(agent)
         self.log(f"adopted {len(adopted)}/{len(self._resume_live)} live agents "
                  f"({len([a for a in adopted if a.state == 'paused'])} paused)")
+
+    def _backfill_portfolio(self, adopted: list[core.Agent]) -> None:
+        now = time.time()
+        recent = {}
+        for meta in self._resume_live + self._resume_terminal:
+            aid = meta["id"]
+            if aid == self._main_id() or aid in self.agents:
+                continue
+            stamp = (meta.get("last_running_at") or meta.get("paused_at")
+                     or meta.get("finished_at") or meta.get("started_at"))
+            if stamp and now - portfolio.WINDOW_SECONDS <= stamp <= now:
+                recent[aid] = (meta["direction"], stamp)
+        directions = {aid: d for aid, (d, _) in recent.items()}
+        directions.update({a.id: a.direction for a in adopted if a.id != self._main_id()})
+        for aid, family in self._classify_families(directions).items():
+            directions[aid]["family"] = family
+            self.hub.event("agent_family", agent_id=aid, payload={"family": family})
+        for aid, (direction, stamp) in recent.items():
+            previous_stamp = self._portfolio_seen.get(aid, ("", 0))[1]
+            if stamp >= previous_stamp:
+                self._portfolio_seen[aid] = direction["family"], stamp
+        self._check_portfolio()
+        self._persist_agents()
 
     def _tick(self) -> bool:
         """One decision tick. Returns False when the loop must stop."""
@@ -803,6 +905,10 @@ class DirectorOrchestrator(core.Orchestrator):
             return False
         self._ensure_main()
         self._check_pause_timeouts()
+        previous = self._portfolio_dominant
+        self._check_portfolio()
+        if previous != self._portfolio_dominant:
+            self._persist_agents()
         self._poll_operator_steer()
         self._execute_main_commands()
         self._forward_reports()

@@ -22,7 +22,7 @@ Commands:
   zs experiment status <call_id>
   zs submit --exp-id E                       announce candidate for verification
   zs report "<text>" [--exp-id E]            report to the orchestrator (main agent)
-  zs spawn --title T --brief B [--model M]   (main agent) spawn a sub-agent
+  zs spawn --title T --brief B [--family F] [--model M]   (main agent) spawn a sub-agent
   zs continue --agent A --message M          (main agent) resume a paused sub-agent
   zs stop --agent A --reason R               (main agent) retire a sub-agent
   zs steer --agent A --message M             (main agent) steer a sub-agent
@@ -239,6 +239,26 @@ def cmd_archive(args) -> int:
 def cmd_events(args) -> int:
     status, body = hub("/events", params={
         "kind": args.kind, "agent_id": args.agent, "since": args.since})
+    print(json.dumps(body, indent=2))
+    return 0 if status == 200 else 1
+
+
+def cmd_agents(args) -> int:
+    status, body = hub("/agents")
+    if status == 200:
+        families = {}
+        for kind in ("agent_spawned", "agent_family"):
+            event_status, result = hub("/events", params={"kind": kind, "limit": "0"})
+            if event_status != 200:
+                continue
+            for event in result.get("events", []):
+                family = (event.get("payload") or {}).get("family")
+                if family:
+                    families[event.get("agent_id")] = family
+        for agent in body.get("agents", []):
+            family = families.get(agent.get("agent_id"))
+            if family:
+                agent["family"] = family
     print(json.dumps(body, indent=2))
     return 0 if status == 200 else 1
 
@@ -776,8 +796,8 @@ def main() -> int:
     p.add_argument("--kind"); p.add_argument("--agent"); p.add_argument("--since")
     p.set_defaults(fn=cmd_events)
 
-    for name, path in (("agents", "/agents"), ("leaderboard", "/leaderboard"),
-                       ("killswitch", "/killswitch")):
+    sub.add_parser("agents").set_defaults(fn=cmd_agents)
+    for name, path in (("leaderboard", "/leaderboard"), ("killswitch", "/killswitch")):
         p = sub.add_parser(name)
         p.set_defaults(fn=lambda a, path=path: (lambda s, b: (print(json.dumps(b, indent=2)), 0 if s == 200 else 1)[1])(*hub(path)))
 
@@ -827,8 +847,9 @@ def main() -> int:
     p = sub.add_parser("spawn", help="(main agent) spawn a sub-agent")
     p.add_argument("--title", required=True); p.add_argument("--brief", required=True)
     p.add_argument("--model", default="")
+    p.add_argument("--family", default="", help="short approach-family slug")
     p.set_defaults(fn=lambda a: post_event("main_spawn", {
-        "title": a.title, "brief": a.brief, "model": a.model}))
+        "title": a.title, "brief": a.brief, "model": a.model, "family": a.family}))
 
     p = sub.add_parser("continue", help="(main agent) resume a paused sub-agent")
     p.add_argument("--agent", required=True); p.add_argument("--message", required=True)

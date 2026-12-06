@@ -13,11 +13,14 @@ the endpoint hostname.
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
 from collections import Counter
 from pathlib import Path
+
+from portfolio import UNKNOWN_FAMILY, normalize_family
 
 INFERENCE_BASE = "https://inference.us-west.modal.direct/v1"
 REVIEWER_MODEL_ID = "stiven-martinez--ep-zerosearch-orch-kimi-server.us-west.modal.direct"
@@ -45,7 +48,7 @@ def _auth() -> str:
 
 def chat(system: str, user: str, max_tokens: int = MAX_TOKENS,
          model_id: str = REVIEWER_MODEL_ID, timeout: int = TIMEOUT_S,
-         log=None) -> str | None:
+         log=None, attempts: int = MAX_ATTEMPTS, reasoning_effort: str = "high") -> str | None:
     """One chat completion (same shape as the old supervisor's Kimi call).
     Returns the reply text, or None on any failure. Never raises."""
     body = {
@@ -56,11 +59,16 @@ def chat(system: str, user: str, max_tokens: int = MAX_TOKENS,
         ],
         "max_tokens": max_tokens,
         "temperature": 0.2,
-        "reasoning_effort": "high",
+        "reasoning_effort": reasoning_effort,
     }
     payload = json.dumps(body).encode()
-    headers = {"Authorization": f"Bearer {_auth()}", "Content-Type": "application/json"}
-    for attempt in range(MAX_ATTEMPTS):
+    try:
+        headers = {"Authorization": f"Bearer {_auth()}", "Content-Type": "application/json"}
+    except KeyError:
+        if log:
+            log("reviewer credentials unavailable")
+        return None
+    for attempt in range(attempts):
         request = urllib.request.Request(
             f"{INFERENCE_BASE}/chat/completions", data=payload,
             headers=headers, method="POST")
@@ -77,7 +85,7 @@ def chat(system: str, user: str, max_tokens: int = MAX_TOKENS,
         except Exception as error:
             if log:
                 log(f"reviewer call failed: {type(error).__name__}: {error}")
-        if attempt + 1 < MAX_ATTEMPTS:
+        if attempt + 1 < attempts:
             time.sleep(RETRY_DELAYS[attempt])
     return None
 
@@ -177,3 +185,36 @@ def portfolio(running_agents: list[dict], max_chars: int = 200) -> str:
         parts = titles
     text = ", ".join(parts)
     return text if len(text) <= max_chars else text[:max_chars - 1] + "…"
+
+
+FAMILY_PROMPT = """Label each research direction by its underlying approach, grouping variants of the same approach. Use a short slug of lowercase letters, digits and dashes. Reuse an existing family whenever it fits and use the same slug for similar approaches in this batch. Return only a JSON object mapping each agent key to its family slug."""
+
+
+def parse_families(reply: str, keys: list[str]) -> dict[str, str]:
+    """JSON family map from a model reply; unknown/missing keys -> 'unknown'."""
+    match = re.search(r"\{.*\}", str(reply or ""), re.S)
+    data: dict = {}
+    if match:
+        try:
+            parsed = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            parsed = {}
+        if isinstance(parsed, dict):
+            data = parsed
+    return {key: normalize_family(data.get(key)) or UNKNOWN_FAMILY for key in keys}
+
+
+def classify_families(items, existing=(), log=None) -> dict[str, str]:
+    """One chat call: [(key, title, brief)] -> {key: family slug}. Never raises;
+    a failed call labels everything 'unknown'."""
+    keys = [key for key, _, _ in items]
+    if not items:
+        return {}
+    user = json.dumps({
+        "existing_families": list(existing),
+        "agents": [{"key": key, "title": title, "brief": brief[:1500]}
+                   for key, title, brief in items],
+    }, indent=1)
+    reply = chat(FAMILY_PROMPT, user, max_tokens=4096, timeout=30, log=log,
+                 attempts=1, reasoning_effort="low")
+    return parse_families(reply, keys)

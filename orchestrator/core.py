@@ -177,10 +177,21 @@ class Agent:
         self.wrap_nudged = False
         self.turns = 0
         self.nudges = 0
+        self.last_running_at = 0.0
         self.state = "starting"  # starting|running|paused|done|stopped|killed|error
         self.stop_reason = ""
         self.last_activity = ""
         self.exit_code: int | None = None
+
+    @property
+    def state(self) -> str:
+        return self._state
+
+    @state.setter
+    def state(self, state: str) -> None:
+        if state == "running" or getattr(self, "_state", "") == "running":
+            self.last_running_at = time.time()
+        self._state = state
 
     # ---- lifecycle -----------------------------------------------------
 
@@ -441,6 +452,7 @@ class Orchestrator:
         self._proc_started_at = self.started_at
         self.launch_id = config.get("launch_id") or uuid.uuid4().hex
         self.dry_run = bool(config.get("dry_run", False))
+        self._local_resume = bool(config.get("_local_resume"))
         self._superseded = False
         self.lease_token = ""
         self._state_dict = None
@@ -456,12 +468,13 @@ class Orchestrator:
         self.agents: dict[str, Agent] = {}
         self.seq = 0
         self.problem = (REPO_DIR / "PROBLEM.md").read_text() if (REPO_DIR / "PROBLEM.md").exists() else ""
-        self.log_path = self._resolve_log_path(config)
+        self.log_path = None if self._local_resume else self._resolve_log_path(config)
         self.process_start = iso_now()
         self.log_forwarder = HubLogForwarder(self.hub, self.process_start)
         self._commit_stop: threading.Event | None = None
         self._commit_thread: threading.Thread | None = None
-        self._tee_stdio()
+        if not self._local_resume:
+            self._tee_stdio()
 
     def _resolve_log_path(self, config: dict) -> Path:
         """Per-process log under /runs/<launch>/logs/; the legacy
@@ -510,6 +523,8 @@ class Orchestrator:
             print(line, flush=True)
         except Exception:
             pass
+        if self._local_resume:
+            return
         try:
             with open(self.log_path, "a") as fh:
                 fh.write(line + "\n")
