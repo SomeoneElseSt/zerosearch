@@ -23,6 +23,18 @@ RUNNER_PATH = "/opt/pi/rpc_agent.py"
 WORKSPACE_DIR = "/workspace"
 LOCAL_DIR = Path(__file__).parent
 
+# Worker tooling baked into the Pi image (docs + helpers at WORKER_DIR).
+# Packages match the GPU image pins (image/base.py) so worker analysis and
+# experiment code agree on versions. CPU deps only: torch/colmap/gsplat live
+# in the GPU execution image, never here.
+WORKER_DIR = "/opt/pi/worker"
+WORKER_PIP_PACKAGES = (
+    "numpy==2.5.5",
+    "scipy==1.18.1",
+    "pillow==13.0.0",
+    "matplotlib==3.11.2",
+)
+
 
 PERPLEXITY_MCP_PACKAGE = "@perplexity-ai/mcp-server"
 # Key resolves from Secret `perplexity-api` (env PERPLEXITY_API_KEY) when Pi starts the server.
@@ -37,9 +49,11 @@ def build_image() -> modal.Image:
         .apt_install("bash", "ca-certificates", "curl", "git", "procps", "ripgrep")
         .run_commands(f"npm install -g --ignore-scripts @earendil-works/pi-coding-agent@{PI_VERSION}")
         .run_commands(f"npm install -g {PERPLEXITY_MCP_PACKAGE}")
+        .uv_pip_install(*WORKER_PIP_PACKAGES)
         .env({"PI_OFFLINE": "1"})
         .workdir(WORKSPACE_DIR)
         .add_local_dir(LOCAL_DIR / "agent", AGENT_DIR, copy=True)
+        .add_local_dir(LOCAL_DIR / "worker", WORKER_DIR, copy=True)
         .add_local_file(LOCAL_DIR / "rpc_agent.py", RUNNER_PATH, copy=True)
     )
 

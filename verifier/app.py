@@ -219,7 +219,7 @@ def _freeze_experiment(agent_id: str, exp_id: str) -> Path | None:
     volumes={RUNS_MOUNT: runs_vol.with_mount_options(read_only=True),
              config.PRIVATE_MOUNT: private_vol},
     timeout=2100,
-    max_containers=1,
+    max_containers=4,
 )
 def verify_exec(agent_id: str, vexp: str, tiles: list[str], timeout_s: int = 1700,
                 replay_gpu: str = "A100-80GB") -> dict:
@@ -319,7 +319,7 @@ def _replay_in_sandbox(sandbox, frozen: Path, work: Path, tiles: list[str],
         config.DATA_MOUNT: data_vol.with_mount_options(read_only=True),
     },
     timeout=1200,
-    max_containers=1,
+    max_containers=4,
     scaledown_window=2,
 )
 def inspect_and_render(out_dir: str, tile_image_count: int, job_id: str,
@@ -683,7 +683,7 @@ def seed_champion(agent_id: str = "baseline", exp_id: str = "v0",
              config.PRIVATE_MOUNT: private_vol},
     secrets=[proxy_secret] + ([hub_secret] if _has_hub_secret else []),
     timeout=3600,
-    max_containers=1,
+    max_containers=4,
 )
 def verify(agent_id: str, exp_id: str, judge: str = "panel",
            hidden_tiles: list[str] | None = None, max_tiles: int = 3,
@@ -692,7 +692,15 @@ def verify(agent_id: str, exp_id: str, judge: str = "panel",
     if not all(re.fullmatch(r"[A-Za-z0-9_-]+", part) for part in (agent_id, exp_id)):
         return {"ok": False, "error": "invalid_id"}
     _tee_stdio(f"{config.PRIVATE_MOUNT}/verify_logs/{agent_id}-{exp_id}.stdout.log")
-    private_vol.reload()
+    try:
+        private_vol.reload()
+    except Exception as exc:
+        # Setup crashed before any verdict: tell the hub so the job is retried
+        # instead of sitting "queued" forever (05:5xZ incident).
+        _hub_post(f"/verification/{exp_id}", {"status": "failed", "error": str(exc)[:300]})
+        _attention("verifier", "warn", f"verify setup failed for {agent_id}/{exp_id}; hub will retry",
+                   "check Modal verifier logs")
+        raise
     cache = Path(config.PRIVATE_MOUNT) / "verify_results" / f"{exp_id}.json"
     existing = (json.loads(cache.read_text()) if cache.exists()
                 else _load_state().get("verification_results", {}).get(exp_id))
@@ -737,11 +745,21 @@ def verify(agent_id: str, exp_id: str, judge: str = "panel",
 def _tee_stdio(log_path: str, every_s: float = 30.0) -> None:
     """Mirror container stdout/stderr into a private-volume file — modal app
     logs are the only other copy and they die with the app."""
+    # Write to local disk and copy onto the volume periodically: a file held open on
+    # private_vol makes every private_vol.reload() fail ("open files preventing the
+    # operation"), which crashed verify (05:5xZ).
+    import shutil
+    local_path = Path("/tmp/verify_logs") / Path(log_path).name
     try:
+        local_path.parent.mkdir(parents=True, exist_ok=True)
         Path(log_path).parent.mkdir(parents=True, exist_ok=True)
-        fh = open(log_path, "a", buffering=1)
+        fh = open(local_path, "a", buffering=1)
     except Exception:
         return
+
+    def _sync() -> None:
+        shutil.copyfile(local_path, log_path)
+        private_vol.commit()
 
     class _Tee:
         def __init__(self, orig):
@@ -752,8 +770,8 @@ def _tee_stdio(log_path: str, every_s: float = 30.0) -> None:
             try:
                 fh.write(s)
                 if time.time() - self.last > every_s:
-                    private_vol.commit()
                     self.last = time.time()
+                    _sync()
             except Exception:
                 pass
             return self.orig.write(s)
@@ -1007,7 +1025,14 @@ def _load_pngs(render_dir: str, n: int, pattern: str = "f*.png") -> list:
         return []
     step = max(1, len(paths) // n)
     sel = paths[::step][:n]
-    return [np.asarray(Image.open(p).convert("RGB")) for p in sel]
+    frames = []
+    for path in sel:
+        # Load inside the with-block: a lazily opened image keeps its file handle on
+        # the private volume, which blocks reload()/commit() ("open files preventing
+        # the operation").
+        with Image.open(path) as image:
+            frames.append(np.asarray(image.convert("RGB")))
+    return frames
 
 
 # --------------------------------------------------------------- debug -----

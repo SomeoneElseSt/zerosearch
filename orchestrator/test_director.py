@@ -1,0 +1,372 @@
+"""Offline test for director mode (no Modal, no hub): stub hub + fake agents.
+
+Run: cd orchestrator && uv run --with modal python test_director.py
+"""
+
+import queue
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "sandbox"))
+
+import briefs  # noqa: E402
+import director  # noqa: E402
+import resume  # noqa: E402
+
+LAUNCH = "L"
+MAIN_ID = f"{LAUNCH}-main"
+SUB_ID = f"{LAUNCH}-a0-g1-001"
+SUB2_ID = f"{LAUNCH}-a0-g1-002"
+
+
+class StubHub:
+    """Canned event stream per kind; records posted events."""
+
+    def __init__(self, events_by_kind):
+        self.events_by_kind = events_by_kind
+        self.posted = []
+
+    def events(self, kind=None, agent_id=None, limit=50, since=None):
+        return list(self.events_by_kind.get(kind, []))
+
+    def event(self, kind, agent_id="orchestrator", parent_id=None, payload=None, **kwargs):
+        self.posted.append({"kind": kind, "agent_id": agent_id, "payload": payload or {}})
+        return True
+
+    def budget(self, agent_id):
+        return {"spent": 0.0, "cap": 30.0}
+
+
+class FakeAgent:
+    def __init__(self, agent_id, state="running"):
+        self.id = agent_id
+        self.state = state
+        self.sent = []
+        self.last_text = ""
+        self.turns = 0
+        self.turn_started_t = time.time()
+        self.wrap_nudged = False
+        self.last_activity = ""
+        self.last_record_t = time.time()
+        self.last_progress_t = time.time()
+        self.paused_at = 0
+        self.pause_reason = ""
+        self.stop_reason = ""
+        self.exit_code = None
+        self.sandbox = None
+        self.records = queue.Queue()
+        self.direction = {"id": "d", "title": "T", "brief": ""}
+        self.supervised = False
+        self.resupervise = False
+        self.abort_requested = False
+        self.abort_at = 0.0
+        self.retired = False
+        self.submit_soft_steered = False
+        self.submit_hard_steered = False
+        self.nudges = 0
+        self.island = 0
+
+    def send(self, command):
+        self.sent.append(command)
+        return True
+
+    def proc_running(self):
+        return self.state == "running"
+
+
+def event(kind, agent_id, payload, t="2026-01-01T00:00:10Z"):
+    return {"t": t, "kind": kind, "agent_id": agent_id, "payload": payload}
+
+
+def make_orchestrator(events_by_kind):
+    orch = director.DirectorOrchestrator({
+        "launch_id": LAUNCH, "population": 1, "log_path": "/tmp/test_director.log"})
+    orch.hub = StubHub(events_by_kind)
+    orch.population_size = 1
+    orch.model_ids = ["model-a"]
+    orch.deadline = time.time() + 3600
+    orch.agents = {MAIN_ID: FakeAgent(MAIN_ID), SUB_ID: FakeAgent(SUB_ID)}
+    orch._main_seen = set()
+    orch._main_since = None
+    orch._main_init = False
+    orch._report_seen = set()
+    orch._report_since = None
+    orch._pending_to_main = []
+    orch.supervisors_started = []
+    orch._append_transcript = lambda agent, entry: None
+    orch._persist_session = lambda agent: None
+    orch._persist_sandbox_fs = lambda agent: None
+    orch._persist_agents = lambda: None
+    orch._start_supervisor = lambda agent: orch.supervisors_started.append(agent.id)
+    return orch
+
+
+def test_forward_reports():
+    events = {
+        "report": [event("report", SUB_ID, {"text": "registered 40% on tile 1"})],
+        "finding": [
+            event("finding", SUB_ID, {"kind": "goal_check", "status": "met"}),
+            event("finding", SUB_ID, {"kind": "note", "title": "GPS prior helps"}),
+        ],
+    }
+    orch = make_orchestrator(events)
+    main = orch.agents[MAIN_ID]
+    orch._forward_reports()
+    assert len(main.sent) == 1, f"expected one batched message, got {main.sent}"
+    text = main.sent[0]["message"]
+    assert text.startswith("[Reports]"), text
+    assert "registered 40% on tile 1" in text, text
+    assert "GPS prior helps" in text, text
+    assert "goal_check" not in text, text
+    assert "[Status]" in text, text
+    orch._forward_reports()
+    assert len(main.sent) == 1, "reports must be deduped"
+    return "forward_reports: 2 events batched into 1 message, goal_check skipped, deduped"
+
+
+def test_report_aborts_then_pauses():
+    events = {"report": [event("report", SUB_ID, {"text": "dead end: 12% registered"})]}
+    orch = make_orchestrator(events)
+    sub, main = orch.agents[SUB_ID], orch.agents[MAIN_ID]
+    orch._forward_reports()
+    assert sub.sent == [{"cmd": "abort"}], sub.sent
+    assert sub.abort_requested and sub.state == "running", "abort, then wait for the turn to settle"
+    assert "dead end: 12% registered" in main.sent[0]["message"]
+    # the aborted turn settles: pause quietly, the report was already forwarded
+    orch._on_settled(sub, {"text": "partial text"})
+    assert sub.state == "paused", sub.state
+    assert sub.paused_at > 0
+    assert len(main.sent) == 1, "the aborted turn must not be forwarded twice"
+    assert not any(c["cmd"] == "prompt" for c in sub.sent), sub.sent
+    return "report: abort sent, then paused on settle, no double forward, no continue prompt"
+
+
+def test_turn_settle_forwards_and_pauses():
+    orch = make_orchestrator({})
+    sub, main = orch.agents[SUB_ID], orch.agents[MAIN_ID]
+    orch._on_settled(sub, {"text": "registered 42% on tile 1; path /runs/L/x/out"})
+    assert sub.state == "paused", sub.state
+    assert sub.sent == [], f"never send CONTINUE_PROMPT: {sub.sent}"
+    assert len(main.sent) == 1, main.sent
+    message = main.sent[0]["message"]
+    assert f"{SUB_ID[len(LAUNCH) + 1:]} report (turn end): registered 42%" in message, message
+    assert "[Paused]" in message and SUB_ID in message, message
+    assert "zs continue" in message and "zs stop" in message, message
+    return "turn settle: final text forwarded as a report, agent paused, no continue prompt"
+
+
+def test_continue_and_stop():
+    events = {"main_continue": [event("main_continue", MAIN_ID,
+                                       {"agent_id": SUB_ID, "message": "try the GPS prior"})]}
+    orch = make_orchestrator(events)
+    sub, main = orch.agents[SUB_ID], orch.agents[MAIN_ID]
+    sub.state = "paused"
+    sub.paused_at = time.time()
+    orch._execute_main_commands()
+    assert sub.sent == [{"cmd": "prompt", "message": "try the GPS prior"}], sub.sent
+    assert sub.state == "running", sub.state
+    assert orch.supervisors_started == [SUB_ID], orch.supervisors_started
+    assert "Continued" in main.sent[0]["message"], main.sent
+    orch.hub.events_by_kind = {"main_stop": [event(
+        "main_stop", MAIN_ID, {"agent_id": SUB_ID, "reason": "direction exhausted"},
+        t="2026-01-01T00:00:11Z")]}
+    orch._execute_main_commands()
+    assert sub.state == "stopped", sub.state
+    finished = [p for p in orch.hub.posted if p["kind"] == "agent_finished"]
+    assert len(finished) == 1 and finished[0]["payload"]["state"] == "stopped", finished
+    assert "Stopped" in main.sent[-1]["message"], main.sent
+    # commands are deduped: nothing sent twice
+    orch._execute_main_commands()
+    assert sub.sent == [{"cmd": "prompt", "message": "try the GPS prior"}], sub.sent
+    return "continue/stop: continue prompts the paused agent and restarts supervision, stop retires it"
+
+
+def test_pause_timeout():
+    orch = make_orchestrator({})
+    sub = orch.agents[SUB_ID]
+    sub.state = "paused"
+    sub.paused_at = time.time() - director.PAUSE_TIMEOUT_SECONDS - 1
+    orch._check_pause_timeouts()
+    assert sub.state == "stopped", sub.state
+    assert any(p["kind"] == "agent_finished" for p in orch.hub.posted), orch.hub.posted
+    assert "stopped automatically" in orch.agents[MAIN_ID].sent[-1]["message"]
+    return "pause timeout: a paused agent with no decision after 600s is stopped and main is told"
+
+
+def test_paused_watchdog_and_slots():
+    orch = make_orchestrator({})
+    sub, main = orch.agents[SUB_ID], orch.agents[MAIN_ID]
+    sub.state = "paused"
+    sub.last_record_t = time.time() - 10 ** 6
+    sub.turn_started_t = time.time() - 10 ** 6
+    orch._check_watchdog(sub)
+    assert sub.sent == [], f"paused agents must get no idle nudges: {sub.sent}"
+    # slots: a paused agent counts against the population
+    orch._main_spawn_command(main, {"title": "new", "brief": "do x"})
+    assert len(orch.agents) == 2, "no spawn while a paused agent holds the only slot"
+    assert "paused" in main.sent[-1]["message"], main.sent[-1]
+    assert len([a for a in orch._subagents() if a.state == "paused"]) == 1
+    return "paused agents: watchdog skipped, and they count toward the population slots"
+
+
+def test_timestamps():
+    # Real hub timestamps are datetime.now(timezone.utc).isoformat() -> +00:00 offset.
+    stamp = "2026-12-06T06:14:56.972209+00:00"
+    epoch = director.epoch_of(stamp)
+    assert epoch is not None, "hub timestamp must parse"
+    assert abs(director.epoch_of(director.iso(epoch)) - epoch) < 1e-3, "iso/epoch round-trip"
+    assert director.iso(epoch).endswith("+00:00"), director.iso(epoch)
+    assert director.iso(epoch).startswith("2026-12-06T06:14:56."), director.iso(epoch)
+    # zs writes Z-suffixed stamps too: both formats must parse.
+    assert director.epoch_of("2026-12-06T06:14:56Z") is not None
+    # hub/app.py: `if since and str(ev.get("t")) <= since: continue` (string compare).
+    # With a Z-formatted since, an event in the same second was skipped.
+    assert not stamp <= director.iso(epoch - director.REPORT_OVERLAP_SECONDS)
+    orch = make_orchestrator({})
+    orch._main_since = stamp
+    assert orch._since(stamp, False) == director.iso(
+        epoch - director.REPORT_OVERLAP_SECONDS), orch._since(stamp, False)
+    return "timestamps: +00:00 hub format parsed, iso() matches the hub since filter"
+
+
+def test_main_respawn():
+    orch = make_orchestrator({})
+    orch.agents.pop(MAIN_ID)
+    calls = []
+
+    def fake_spawn(restarted=False):
+        calls.append(restarted)
+        orch.agents[MAIN_ID] = FakeAgent(MAIN_ID)
+        return orch.agents[MAIN_ID]
+
+    orch._spawn_main = fake_spawn
+    orch._last_main_spawn = 0.0
+    orch._ensure_main()
+    assert calls == [False], calls  # missing on a fresh launch: no restart line
+    orch._ensure_main()
+    assert calls == [False], "a running main agent must not be respawned"
+    orch.agents[MAIN_ID].state = "done"
+    orch._ensure_main()
+    assert calls == [False], "respawn must be rate-limited to once per 5 min"
+    orch._last_main_spawn = time.time() - director.MAIN_RESPAWN_SECONDS - 1
+    orch._ensure_main()
+    assert calls == [False, True], calls  # not running + window elapsed: restart line
+    return "main respawn: respawns a dead main agent at most once per 5 min, marks it restarted"
+
+
+def test_restart_prompt():
+    orch = make_orchestrator({})
+    orch.agents[MAIN_ID].state = "done"
+    orch._last_main_spawn = 0.0
+    captured = {}
+
+    class FakeSandboxAgent(FakeAgent):
+        def __init__(self, **kwargs):
+            super().__init__(kwargs["agent_id"])
+            captured["prompt"] = kwargs["prompt"]
+
+        def start(self):
+            return True
+
+    original = director.core.Agent
+    director.core.Agent = FakeSandboxAgent
+    try:
+        orch._spawn_main(restarted=True)
+    finally:
+        director.core.Agent = original
+    first = f"You were restarted. Read /runs/{LAUNCH}/main_notes.md and zs agents to recover state."
+    assert captured["prompt"].splitlines()[0] == first, captured["prompt"][:200]
+    return "restart prompt: first line points at main_notes.md and zs agents"
+
+
+def test_subagent_prompt():
+    prompt = briefs.format_subagent_prompt(
+        agent_id=SUB_ID, direction={"id": "d", "title": "T", "brief": "B"},
+        problem="problem", deadline="2026-12-06T11:00:00Z")
+    assert "zs report" in prompt, "prompt must tell the agent to report"
+    assert "You have ONE task" in prompt, "one-task rule missing"
+    assert "reporting ends your turn and the orchestrator decides whether you continue" in prompt
+    assert "Each agent receives one verification" not in prompt
+    assert "The verifier judges candidates binary" not in prompt
+    assert "The orchestrator sends your next instruction after each report" not in prompt
+    assert "Start now: check the archive, pick your first small experiment, run it, report." in prompt
+    main = briefs.format_main_prompt(LAUNCH, "problem", "deadline", 3, ["m1"])
+    assert "zs continue" in main and "zs stop" in main and "paused" in main
+    return "prompts: sub-agent one-task/report rule, main prompt explains paused/continue/stop"
+
+
+def test_resume_dedupe():
+    spawn = event("main_spawn", MAIN_ID, {"title": "old direction", "brief": "b"},
+                  t="2026-01-01T00:00:20Z")
+    report = event("report", SUB_ID, {"text": "old report"}, t="2026-01-01T00:00:21Z")
+    orch = make_orchestrator({"main_spawn": [spawn], "report": [report]})
+    orch.resume_id = LAUNCH
+    orch.restore_dedupe_state({
+        "main_since": "2026-01-01T00:00:21Z",
+        "main_seen": [list(director.event_key(spawn))],
+        "report_since": "2026-01-01T00:00:21Z",
+        "report_seen": [list(director.event_key(report))],
+    })
+    main, sub = orch.agents[MAIN_ID], orch.agents[SUB_ID]
+    orch._execute_main_commands()
+    orch._forward_reports()
+    assert len(orch.agents) == 2, "an already-handled main_spawn must not spawn again"
+    assert main.sent == [], f"no replayed command replies: {main.sent}"
+    assert sub.sent == [], "an already-forwarded report must not abort/pause the agent again"
+    return "resume dedupe: handled main commands and forwarded reports are never re-executed"
+
+
+def test_dedupe_snapshot():
+    import json as _json
+    import tempfile
+
+    orch = make_orchestrator({})
+    orch._main_since = "2026-01-01T00:00:21Z"
+    orch._main_seen = {("2026-01-01T00:00:20Z", "main_spawn", MAIN_ID, '{"brief": "b"}')}
+    orch._report_since = "2026-01-01T00:00:22Z"
+    orch._report_seen = {("2026-01-01T00:00:21Z", "report", SUB_ID, '{"text": "x"}')}
+    data = _json.loads(_json.dumps(orch.dedupe_state()))  # through agents.json
+    fresh = make_orchestrator({})
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "agents.json"
+        path.write_text(_json.dumps({"dedupe": data}))
+        original = resume.snapshot_path
+        resume.snapshot_path = lambda orch_: path
+        try:
+            fresh._restore_dedupe()
+        finally:
+            resume.snapshot_path = original
+    assert fresh._main_seen == orch._main_seen, fresh._main_seen
+    assert fresh._report_seen == orch._report_seen, fresh._report_seen
+    assert fresh._main_since == orch._main_since
+    assert fresh._report_since == orch._report_since
+    return "dedupe state: persisted in agents.json and restored after the handoff"
+
+
+def test_no_budget_kill():
+    orch = make_orchestrator({})
+    orch.hub.budget = lambda agent_id: {"spent": 1e9, "cap": 1.0}
+    sub = orch.agents[SUB_ID]
+    orch._on_settled(sub, {"text": "still working"})
+    assert sub.state == "paused", sub.state
+    assert not any(p["kind"] == "budget_exceeded" for p in orch.hub.posted), orch.hub.posted
+    return "no budget kill: a settled agent pauses even with a huge reported spend"
+
+
+def main():
+    checks = (test_forward_reports, test_report_aborts_then_pauses,
+              test_turn_settle_forwards_and_pauses, test_continue_and_stop,
+              test_pause_timeout, test_paused_watchdog_and_slots, test_timestamps,
+              test_main_respawn, test_restart_prompt, test_subagent_prompt,
+              test_resume_dedupe, test_dedupe_snapshot, test_no_budget_kill)
+    for check in checks:
+        print("ok:", check())
+    print("all director tests passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

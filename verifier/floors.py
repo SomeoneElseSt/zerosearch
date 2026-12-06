@@ -35,7 +35,9 @@ def qvec_tvec_to_center(qvec, tvec) -> np.ndarray:
 def ply_vertex_count(ply_path: Path) -> int:
     from plyfile import PlyData
 
-    ply = PlyData.read(str(ply_path))
+    # mmap=False: a memory-mapped ply keeps its file descriptor open on the volume,
+    # which makes later commit()/reload() fail with "open files preventing the operation".
+    ply = PlyData.read(str(ply_path), mmap=False)
     return int(ply["vertex"].count)
 
 

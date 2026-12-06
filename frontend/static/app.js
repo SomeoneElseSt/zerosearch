@@ -39,6 +39,9 @@ const ICONS = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   swap: '<path d="M16 3l4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/>',
   trophy: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>',
+  chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  doc: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/>',
 };
 const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24">${ICONS[name] || ""}</svg>`;
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -102,7 +105,7 @@ function derive(events, extra, mode) {
         S.champion = id; S.promotions.push({ t: e.t, agent: id, caption: p.caption || `${id} takes the lead`, level: p.level });
         S.findings.push({ type: "promoted", agent: id, t: e.t, title: p.caption || "New best result", text: `${p.exp_id || ""}${p.level ? " · level: " + p.level : ""}` });
         S.main.push(e); break;
-      case "finding": a.findings.push({ t: e.t, text: p.text }); S.findings.push({ type: "finding", agent: id, t: e.t, title: p.title || "Finding", text: p.text || "" }); break;
+      case "finding": if (p.kind === "goal_check") break; a.findings.push({ t: e.t, text: p.text }); S.findings.push({ type: "finding", agent: id, t: e.t, title: p.title || "Finding", text: p.text || "" }); break;
       case "agent_killed": a.status = "killed"; S.main.push(e); break;
       case "agent_finished": a.status = "finished"; S.main.push(e); break;
       case "nudge": case "gpu_decision": case "provider_switch": case "budget_exceeded": case "llm_429": S.main.push(e);
@@ -118,7 +121,12 @@ function derive(events, extra, mode) {
   }
   S.leaderboard = extra.leaderboard || [];
   for (const l of S.leaderboard) { const a = agents.get(l.agent_id); if (a && l.method_md) a.method = l.method_md; if (a && l.thumbnails) a.thumbs = l.thumbnails; }
-  if (!S.champion && S.leaderboard[0]) S.champion = S.leaderboard[0].agent_id;
+  // Crown only what the hub declares champion. candidates[0] is just the top
+  // submission — crowning it makes the card show a "winner" with no verified result.
+  if (!S.champion) {
+    const c = extra.champion !== undefined ? extra.champion : S.leaderboard[0];
+    if (c) S.champion = typeof c === "string" ? c : c.agent_id || c.id || null;
+  }
   // generations from lineage if not provided
   const genOf = (a, seen = new Set()) => { if (seen.has(a.id)) return 0; seen.add(a.id); const ps = a.parents.map((p) => agents.get(p)).filter(Boolean); return ps.length ? 1 + Math.max(...ps.map((q) => genOf(q, seen))) : 0; };
   for (const a of agents.values()) a.gen = Math.max(a.gen || 0, genOf(a));
@@ -171,10 +179,12 @@ async function refreshSnapshots() {
   const incoming = {
     agents: agents?.agents,
     leaderboard: leaderboard?.leaderboard || leaderboard?.candidates,
+    champion: leaderboard?.champion ?? null,
   };
   let changed = false;
   for (const [name, value] of Object.entries(incoming)) {
-    if (!Array.isArray(value) || JSON.stringify(value) === JSON.stringify(store.snapshots[name])) continue;
+    if (name !== "champion" && !Array.isArray(value)) continue;
+    if (JSON.stringify(value) === JSON.stringify(store.snapshots[name])) continue;
     store.snapshots[name] = value;
     changed = true;
   }
@@ -386,7 +396,6 @@ function render() {
   updateRunChrome();
   if (!S) return;
 
-  chartObserver.disconnect();
   const el = document.getElementById("page");
   if (page === "main") el.innerHTML = pageMain();
   else if (page === "lineage") {
@@ -398,9 +407,6 @@ function render() {
     const previousActivity = captureActivityScroll(el.querySelector(".activity-feed"));
     el.innerHTML = pageOverview();
     restoreActivityScroll(previousActivity, el.querySelector(".activity-feed"));
-    const chart = el.querySelector(".chart-frame");
-    drawChart(chart);
-    chartObserver.observe(chart);
   }
   bind();
 }
@@ -432,35 +438,47 @@ function statCard(ic, label, value, sub) {
   return `<div class="card stat"><div class="stat-label">${icon(ic)}${label}</div><div class="stat-value">${value}</div><div class="stat-sub">${sub || ""}</div></div>`;
 }
 function pageOverview() {
-  const ags = [...S.agents.values()];
-  const running = ags.filter((a) => a.status === "running").length;
-  const champ = S.champion && S.agents.get(S.champion);
+  const launches = launchList();
+  const latest = launches.at(-1) || null;
+  const lev = latest ? S.events.filter((e) => eventLaunch(e, launches) === latest.id) : S.events;
+  const lags = latest ? [...S.agents.values()].filter((a) => a.id.startsWith(latest.id + "-") && a.id !== latest.mainId) : [...S.agents.values()];
+  const running = lags.filter((a) => a.status === "running").length;
   const gpuSub = Object.entries(S.byGpu).map(([g, n]) => `${gpuChip(g)} <span>${n}</span>`).join(" ") || "no runs yet";
+  const isReport = (e) => ["report", "finding"].includes(e.kind) && !(e.kind === "finding" && e.payload?.kind === "goal_check");
+  const reportsN = lev.filter(isReport).length;
+  const expN = lags.reduce((n, a) => n + a.experiments.length, 0);
+  const submitted = lags.filter((a) => a.submitted).length;
+  const stx = latest?.mainId ? liveTx.get(latest.mainId) : null;
+  const orchStatus = !latest?.mainId ? "no orchestrator in this launch"
+    : !stx ? "connecting"
+    : stx.missing ? "down"
+    : stx.openTool ? `working: ${stx.openTool}`
+    : stx.thinking || stx.busy ? "working"
+    : "waiting for reports";
+  const lastWord = stx ? [...stx.items].reverse().find((i) => i.ic === "chat" && !i.sys) : null;
+  const reports = lev.filter(isReport).slice(-6).reverse();
+  const notes = notesState.launch === latest?.id ? notesState.text : null;
   return `
-  <div class="page-head"><div><h1>Overview</h1><p>Population of research agents reconstructing San Francisco · live</p></div></div>
+  <div class="page-head"><div><h1>Overview</h1><p>Research agents reconstructing San Francisco · launch ${esc((latest?.id || "").slice(0, 8))} · live</p></div></div>
   <div class="grid-stats">
-    ${statCard("agent", "Agents running", `${running}<small> / ${ags.length}</small>`, `<span style="color:var(--green)">${ags.filter((a) => a.status === "finished").length} finished</span><span style="color:var(--red)">${ags.filter((a) => a.status === "killed").length} killed</span>`)}
+    ${statCard("agent", "Agents running", `${running}<small> / ${lags.length}</small>`, `<span style="color:var(--green)">${lags.filter((a) => a.status === "finished").length} finished</span><span style="color:var(--red)">${lags.filter((a) => a.status === "killed").length} killed</span>`)}
     ${statCard("gpu", "GPUs in use", `${S.gpuNow}<small> / ${GPU_CAP}</small>`, `<div class="bar" style="width:100%"><div style="width:${(100 * S.gpuNow) / GPU_CAP}%;background:var(--gpu-l40s)"></div></div>`)}
-    ${statCard("flask", "Experiments", S.experiments, gpuSub)}
-    ${statCard("check", "Verifier passes", `${S.passes}<small> / ${S.verdicts}</small>`, `${S.promotions.length} new bests`)}
-    ${statCard("up", "Submitted", `${S.submitted}<small> / ${ags.length} agents</small>`, `${ags.filter((a) => a.submitted).length} agent(s) delivered`)}
-    ${spentCard(S)}
+    ${statCard("flask", "Experiments", expN, gpuSub)}
+    ${statCard("doc", "Reports", reportsN, "from agents this launch")}
+    ${statCard("up", "Submitted", `${submitted}<small> / ${lags.length} agents</small>`, "agents that delivered a candidate")}
   </div>
   <div class="card">
-    <div class="card-head"><div class="card-title">${icon("trophy")} Best result so far</div><span class="muted small">a result counts when the verifier passes it on hidden tiles</span></div>
+    <div class="card-head"><div class="card-title">${icon("chat")} Orchestrator's view</div><span class="muted small">${esc(orchStatus)}</span></div>
     <div class="chart-wrap">
       <div>
-        <div class="muted small">Current best idea</div>
-        <div class="big-number">${champ ? esc(champ.id) : "—"}</div>
-        <div style="font-weight:500;margin-top:2px">${esc(champ?.idea?.title || "waiting for the first verified result")}</div>
-        ${champ ? `<div class="node-chips" style="margin-top:10px">${champ.skills.map((s) => `<span class="chip">${icon("spark")}${esc(s)}</span>`).join("")}</div>` : ""}
-        <div class="bar-row"><div class="lbl"><span>Matchups won</span><span class="mono">${champ ? champ.wins : 0}</span></div><div class="bar"><div style="width:${Math.min(100, (champ?.wins || 0) * 5)}%;background:var(--amber)"></div></div></div>
-        <div class="bar-row"><div class="lbl"><span>Verifier passes</span><span class="mono">${champ ? champ.passes : 0}</span></div><div class="bar"><div style="width:${Math.min(100, (champ?.passes || 0) * 10)}%;background:var(--green)"></div></div></div>
-        <div class="bar-row"><div class="lbl"><span>Spent</span><span class="mono">${fmtMoney(champ?.spent)} / $30</span></div><div class="bar"><div style="width:${Math.min(100, ((champ?.spent || 0) / 30) * 100)}%;background:var(--blue)"></div></div></div>
+        <div class="muted small">Latest word</div>
+        <div class="orch-quote">${lastWord ? esc(lastWord.detail || lastWord.text) : "…"}</div>
+        ${lastWord ? `<div class="muted small" style="margin-top:4px">${ago(lastWord.t, S.now)}</div>` : ""}
+        ${notes ? `<div class="muted small" style="margin-top:16px">main_notes.md · the orchestrator's running notes</div><div class="md">${mdLite(notes)}</div>` : ""}
       </div>
-      <div class="chart-frame">
-        <div class="chart-caption">Results passed by the verifier (cumulative) <span class="chart-key">● New best</span></div>
-        <div class="chart-plot"></div>
+      <div>
+        <div class="muted small" style="margin-bottom:8px">Recent reports</div>
+        ${reports.map((e) => `<div class="feed-item"><div class="small"><b>${esc(e.agent_id || "?")}</b> · ${esc(firstLine(e.payload?.title || e.payload?.text, 120))}</div><span class="when">${ago(e.t, S.now)}</span></div>`).join("") || `<div class="empty">no reports yet</div>`}
       </div>
     </div>
   </div>
@@ -583,34 +601,309 @@ function statusBadge(a) {
   if (a.id === S.champion) return `<span class="badge b-champion"><span class="dot"></span>best</span>`;
   return `<span class="badge b-${a.status}"><span class="dot"></span>${a.status}</span>`;
 }
+// ---------- launches (director mode) ----------
+const LAUNCH_ID = /^([0-9a-f]{32})-/;
+function launchList() {
+  const L = new Map();
+  for (const e of S.events) {
+    const m = LAUNCH_ID.exec(e.agent_id || "");
+    const id = m ? m[1] : e.payload?.launch_id || null;
+    if (!id) continue;
+    if (!L.has(id)) L.set(id, { id, started: e.t, lastT: e.t, mainId: null });
+    const l = L.get(id);
+    if (e.t > l.lastT) l.lastT = e.t;
+    if (e.kind === "agent_spawned" && e.payload?.role === "main") l.mainId = e.agent_id;
+    if (!l.mainId && m && e.agent_id === id + "-main") l.mainId = e.agent_id;
+  }
+  return [...L.values()].sort((a, b) => a.started.localeCompare(b.started));
+}
+function eventLaunch(e, sorted) {
+  const m = LAUNCH_ID.exec(e.agent_id || "");
+  if (m) return m[1];
+  if (e.payload?.launch_id) return e.payload.launch_id;
+  let pick = sorted[0];
+  for (const l of sorted) if (l.started <= e.t) pick = l;
+  return pick?.id || null;
+}
+const slugOf = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+const humanizeSlug = (s) => String(s || "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const prettyModel = (m) => {
+  let s = String(m || "").replace(/-latest$/, "").replace(/^[\w-]+--[\w-]+-/, "").replace(/-server\.[\w.-]+$/, "").replace(/-/g, " ");
+  return s.replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bSubq\b/i, "SubQ") || "orchestrator";
+};
+const firstLine = (s, n = 160) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "…" : s; };
+
+// Story items the plumbing toggle hides. Everything not in the switch below
+// (progress, orchestrator_lease, llm_429, gpu_decision, experiment_*, spend, …) is "sys".
+function storyLine(e, ctx) {
+  const p = e.payload || {};
+  const it = (ic, tone, text, detail) => ({ t: e.t, ic, tone, text, detail, sys: false });
+  const sys = () => { const [what, detail] = describe(e); return { t: e.t, ic: "activity", tone: "slate", text: what, detail, sys: true }; };
+  switch (e.kind) {
+    case "agent_spawned": {
+      if (p.role === "main" || String(e.agent_id).endsWith("-main"))
+        return it("main", "violet", `Orchestrator (${prettyModel(p.model)}) came online`, p.reason || "");
+      const title = ctx.spawnTitle[slugOf(p.direction)] || humanizeSlug(p.direction) || "a new direction";
+      return it("branch", "violet", `Orchestrator spawned ${e.agent_id} — ${title}`, ctx.spawnBrief[slugOf(p.direction)] || p.reason || "");
+    }
+    case "main_spawn":
+      // Folded into the matching agent_spawned line when one followed.
+      if (ctx.spawnTitle[slugOf(p.title)]) return null;
+      return it("branch", "violet", `Orchestrator spawned a new direction — ${p.title || ""}`, p.brief || "");
+    case "main_steer": return it("swap", "blue", `Orchestrator steered ${p.agent_id || e.agent_id || "?"}: ${firstLine(p.message, 110)}`, p.message || "");
+    case "main_kill": return it("x", "red", `Orchestrator killed ${p.agent_id || "?"}: ${p.reason || "no reason given"}`);
+    case "main_verify": return it("flask", "blue", `Orchestrator asked to verify ${p.exp_id || ""} of ${p.agent_id || "?"}`);
+    case "nudge":
+      if (p.by === "main_agent") return it("swap", "blue", `Orchestrator steered ${e.agent_id || p.agent_id || "?"}: ${firstLine(p.message, 110)}`, [p.message, p.reason && `why: ${p.reason}`].filter(Boolean).join("\n"));
+      return it("alert", "amber", `Nudged ${e.agent_id || p.agent_id || "?"}: ${firstLine(p.message || p.reason, 110)}`, p.operator ? `operator: ${p.message || ""}` : "");
+    case "report": return it("findings", "violet", `${e.agent_id} reported: ${firstLine(p.text, 110)}`, p.text || "");
+    case "finding":
+      if (p.kind === "goal_check") return sys();
+      return it("findings", "violet", `${e.agent_id} reported a finding: ${firstLine(p.title || p.text, 110)}`, p.text || p.summary || "");
+    case "candidate_submitted": return it("up", "blue", `${e.agent_id} submitted ${p.exp_id || "a result"} for judging`);
+    case "candidate_rejected": return it("x", "amber", `Submission rejected: ${p.exp_id || ""}${p.reason ? " — " + p.reason : ""}`);
+    case "verdict": return it("check", p.pass ? "green" : "red", `Verifier: ${p.pass ? "pass" : "fail"} for ${p.exp_id || ""}${p.beats_champion ? " · beats the current best" : ""}`, p.reason || "");
+    case "promoted": return it("trophy", "amber", `New best: ${e.agent_id} — ${p.caption || "takes the lead"}`);
+    case "agent_finished": return it("check", "green", `${e.agent_id} finished${p.reason ? ": " + p.reason : ""}`);
+    case "agent_killed": return it("x", "red", `${e.agent_id} killed${p.reason ? " — " + p.reason : ""}`);
+    case "operator_steer": return it("alert", "violet", `Operator steered ${p.target || p.agent_id || "?"}: ${firstLine(p.message, 110)}`, p.message || "");
+    case "supervisor_review": return it("bulb", "violet", `Orchestrator review: ${firstLine(p.assessment, 130)}`, p.assessment || "");
+    case "selection": return it("merge", "violet", `Main agent picked ${p.picked_agent || "no parent"}${p.picked_exp ? " · " + p.picked_exp : ""}`, [p.method, p.reason].filter(Boolean).join(" · "));
+    case "skill_created": return it("spark", "violet", `Orchestrator authored skill “${p.name || "?"}”`, [p.description, p.evidence?.length ? `evidence: ${p.evidence.join(", ")}` : ""].filter(Boolean).join("\n"));
+    case "skill_injected": return it("spark", "amber", `Injected skill${(p.skills || []).length > 1 ? "s" : ""} ${(p.skills || [p.skill]).filter(Boolean).map((k) => `“${k}”`).join(", ")} into ${e.agent_id}`, p.reason || "");
+    case "idea": return it("bulb", "amber", `${e.agent_id} formed its idea — ${p.title || ""}`, p.text || "");
+    case "attention": {
+      const crit = p.severity === "critical";
+      return it("alert", crit ? "red" : "amber", `${crit ? "Critical alert" : "Warning"} · ${p.source || "System"}: ${firstLine(p.message, 110)}`, [p.message, p.fix && `Fix: ${p.fix}`].filter(Boolean).join("\n"));
+    }
+    case "killswitch": return it("x", "red", `Kill switch ${p.on ? "ON" : "off"}`);
+    case "budget_exceeded": return it("dollar", "amber", `${e.agent_id} hit its budget`, `${fmtMoney(p.spent)} of ${fmtMoney(p.cap)}`);
+    case "goal_check": return sys();
+    default: return sys();
+  }
+}
+function storyMsg(item) {
+  const [fg, bg] = [`var(--${item.tone})`, `var(--${item.tone}-bg)`];
+  const inner = `<div class="h">${esc(item.text)}</div>${item.detail ? `<div class="b"><details><summary>details</summary><pre class="story-detail">${esc(item.detail)}</pre></details></div>` : ""}`;
+  return `<div class="msg${item.sys ? " sys" : ""}${item.live ? " live" : ""}"><div class="ico" style="color:${fg};background:${bg}">${icon(item.ic)}</div><div><div class="bubble">${inner}</div><div class="t">${item.live ? "live now" : `${fmtTime(item.t)} · <span data-relative="${esc(item.t)}">${ago(item.t, S.now)}</span>`}</div></div></div>`;
+}
+
+// ---------- live transcript feed (session/rpc.jsonl) ----------
+// Parses Pi RPC records into story items; the same file format backs the
+// orchestrator and every research agent, so one parser serves both views.
+const liveTx = new Map(); // agentId -> {at, items, thinking, busy, openTool, missing}
+const TX_MIN_INTERVAL = 9000;
+const TX_TAIL_LINES = 500;
+
+const rpcArgsText = (r) => {
+  const a = r.args;
+  if (typeof a === "string") return a;
+  if (!a || typeof a !== "object") return "";
+  return a.command || a.path || JSON.stringify(a);
+};
+
+function parseRpcFeed(text, who) {
+  const label = who.endsWith("-main") ? "Orchestrator" : who.split("-").slice(-3).join("-");
+  const items = [], tools = new Map(), open = new Map();
+  let t = null, thinking = false, busy = null;
+  for (const line of text.trim().split("\n").slice(-TX_TAIL_LINES)) {
+    let r;
+    try { r = JSON.parse(line); } catch { continue; }
+    if (r.t) t = r.t;
+    const at = t || new Date().toISOString();
+    if (r.dir === "cmd") {
+      if (r.cmd === "prompt" && r.message) items.push({ t: at, ic: "chat", tone: "slate", text: `prompt: ${firstLine(r.message, 120)}`, detail: r.message, sys: true });
+      continue;
+    }
+    if (r.driver) {
+      if (r.driver === "heartbeat") busy = !!r.busy;
+      else if (r.driver === "settled" && r.text?.trim()) items.push({ t: at, ic: "chat", tone: "violet", text: `${label}: ${firstLine(r.text.trim(), 150)}`, detail: r.text.trim(), sys: false });
+      continue;
+    }
+    switch (r.type) {
+      case "tool_execution_start": {
+        const args = rpcArgsText(r);
+        const item = { t: at, ic: "wrench", tone: "slate", text: `ran ${r.toolName || "tool"}: ${firstLine(args, 90)}`, detail: args, sys: false };
+        tools.set(r.toolCallId, item); open.set(r.toolCallId, `${r.toolName || "tool"}: ${firstLine(args, 40)}`); items.push(item);
+        break;
+      }
+      case "tool_execution_end": {
+        const out = (r.result?.content || []).map((b) => b.text || "").join("\n").trim() || String(r.result || "");
+        const item = tools.get(r.toolCallId);
+        if (item) { item.text += ` → ${firstLine(out, 60)}`; item.detail = `${item.detail}\n\n→ ${out}`.trim(); }
+        else items.push({ t: at, ic: "check", tone: "slate", text: `result: ${firstLine(out, 110)}`, detail: out, sys: false });
+        open.delete(r.toolCallId);
+        break;
+      }
+      case "message_end": {
+        const m = r.message || {};
+        if (m.role !== "assistant") break;
+        // Only real text blocks — thinking blobs are encrypted and toolCall
+        // blocks duplicate tool_execution_start lines.
+        const txt = (m.content || []).filter((b) => b.type === "text").map((b) => b.text || "").join("\n").trim();
+        if (txt) items.push({ t: at, ic: "chat", tone: "violet", text: `${label}: ${firstLine(txt, 150)}`, detail: txt, sys: false });
+        break;
+      }
+      case "turn_start": thinking = true; break;
+      case "turn_end": thinking = false; break;
+      case "response": if (r.success === false) items.push({ t: at, ic: "alert", tone: "red", text: `command failed: ${firstLine(r.error || "?", 120)}`, sys: false }); break;
+    }
+  }
+  const openTool = [...open.values()].at(-1) || null;
+  if (thinking || busy) items.push({ t: items.at(-1)?.t || new Date().toISOString(), ic: "activity", tone: "violet", text: openTool ? `working: ${openTool}` : "thinking…", sys: false, live: true });
+  return { items, thinking, busy, openTool };
+}
+
+async function refreshLiveTx(agentId) {
+  let st = liveTx.get(agentId);
+  if (st && Date.now() - st.at < TX_MIN_INTERVAL) return;
+  st = st || { at: 0, items: [], thinking: false, busy: null, openTool: null, missing: false };
+  st.at = Date.now(); liveTx.set(agentId, st);
+  const res = await fetch(`/api/runs/${encodeURIComponent(agentId)}/session/file?path=rpc.jsonl`, { cache: "no-store", signal: AbortSignal.timeout(15000) }).catch(() => null);
+  if (!res || !res.ok) { st.missing = true; return; }
+  Object.assign(st, parseRpcFeed(await res.text(), agentId), { missing: false });
+  const page = route[0] || "overview";
+  if (page === "main" || page === "overview") render();
+}
+
+// Orchestrator notes (main_notes.md), when the hub exposes it.
+const notesState = { launch: "", at: 0, text: null };
+async function refreshNotes(launch) {
+  if (!launch?.mainId) return;
+  if (notesState.launch === launch.id && Date.now() - notesState.at < 60000) return;
+  notesState.launch = launch.id; notesState.at = Date.now();
+  const res = await fetch(`/api/runs/${encodeURIComponent(launch.mainId)}/session/file?path=main_notes.md`, { cache: "no-store", signal: AbortSignal.timeout(8000) }).catch(() => null);
+  notesState.text = res && res.ok ? await res.text() : null;
+  if ((route[0] || "overview") === "overview") render();
+}
+
+// Minimal markdown: headings, lists, **bold**, `code`. Everything is escaped first.
+function mdLite(src) {
+  const inline = (s) => esc(s).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  let html = "", list = false;
+  for (const line of String(src).split("\n").slice(0, 200)) {
+    const h = line.match(/^(#{1,3})\s+(.*)/);
+    const li = line.match(/^\s*[-*]\s+(.*)/);
+    if (h || !li) { if (list) { html += "</ul>"; list = false; } }
+    if (h) { html += `<div class="md-h">${inline(h[2])}</div>`; continue; }
+    if (li) { if (!list) { html += "<ul class='md-ul'>"; list = true; } html += `<li>${inline(li[1])}</li>`; continue; }
+    if (line.trim()) html += `<p class="md-p">${inline(line)}</p>`;
+  }
+  return html + (list ? "</ul>" : "");
+}
+
+let storyPinned = true;
+let storyScroll = 0;
+let showSys = false;
+let mainCtx = { launch: null, mainId: null };
+
+function agentActivity(a) {
+  for (let i = a.events.length - 1; i >= 0; i--) {
+    const e = a.events[i];
+    const p = e.payload || {};
+    switch (e.kind) {
+      case "report": case "finding": return { t: e.t, s: `reported: ${firstLine(p.text || p.title, 60)}` };
+      case "candidate_submitted": return { t: e.t, s: `submitted ${shortExp(p.exp_id)} for judging` };
+      case "verdict": return { t: e.t, s: `verdict ${p.pass ? "pass" : "fail"} on ${shortExp(p.exp_id)}` };
+      case "experiment_started": return { t: e.t, s: `running ${shortExp(p.exp_id)} (${gpuKey(e.gpu_type)})` };
+      case "experiment_finished": continue;
+      case "main_steer": case "nudge": if (p.by === "main_agent") return { t: e.t, s: `steered: ${firstLine(p.message, 50)}` }; continue;
+      case "agent_finished": return { t: e.t, s: "finished" };
+      case "agent_killed": return { t: e.t, s: `killed — ${firstLine(p.reason, 40)}` };
+      case "progress": {
+        const mins = Math.round((p.turn_age_s || 0) / 60);
+        return { t: e.t, s: p.activity ? firstLine(p.activity, 60) : `working · turn ${p.turn ?? "?"} · ${mins}m in` };
+      }
+      case "idea": return { t: e.t, s: `idea: ${firstLine(p.title, 60)}` };
+      case "agent_spawned": return { t: e.t, s: "spawned" };
+    }
+  }
+  return null;
+}
+const shortExp = (id) => { const s = String(id || ""); const m = s.match(/a\d+-g\d+-\d+(-[\w.-]+)$/); return m ? m[1].slice(1) : s.slice(-24); };
+const directionOf = (a) => a.events.find((e) => e.kind === "agent_spawned")?.payload?.direction;
+function agentTitle(a, ctx, model) {
+  if (a.id.endsWith("-main")) return `Orchestrator (${prettyModel(model)})`;
+  return ctx.spawnTitle[slugOf(directionOf(a))] || humanizeSlug(directionOf(a)) || a.idea?.title || `${a.mode} agent`;
+}
+
 function pageMain() {
-  const ags = [...S.agents.values()].sort((a, b) => (a.status === "running" ? -1 : 1) - (b.status === "running" ? -1 : 1) || a.id.localeCompare(b.id));
-  const item = (id, name, right, active) => `<div class="sl-item ${active ? "active" : ""}" data-session="${esc(id)}">${right}<span class="name">${name}</span></div>`;
+  const launches = launchList();
+  const sel = route[1] && launches.some((l) => l.id === route[1]) ? route[1] : launches.at(-1)?.id;
+  const lev = sel ? S.events.filter((e) => eventLaunch(e, launches) === sel) : [];
+  const launch = launches.find((l) => l.id === sel) || null;
+  const mainId = launch?.mainId || null;
+  if (selectedSession !== "__main" && !(sel && selectedSession.startsWith(sel + "-"))) selectedSession = "__main";
+  const lags = [...S.agents.values()].filter((a) => sel && a.id.startsWith(sel + "-") && a.id !== mainId);
+  const main = mainId ? S.agents.get(mainId) : null;
+  const order = (a) => a.status === "running" ? 0 : a.status === "finished" ? 1 : 2;
+  lags.sort((x, y) => order(x) - order(y) || x.id.localeCompare(y.id));
+
+  // spawn title/brief per direction slug (fold main_spawn into agent_spawned lines)
+  const ctx = { spawnTitle: {}, spawnBrief: {} };
+  for (const e of lev) {
+    if (e.kind !== "main_spawn") continue;
+    ctx.spawnTitle[slugOf(e.payload?.title)] = e.payload?.title;
+    ctx.spawnBrief[slugOf(e.payload?.title)] = e.payload?.brief;
+  }
+  const running = lags.filter((a) => a.status === "running").length;
+  const reports = lev.filter((e) => ["report", "finding", "candidate_submitted", "verdict"].includes(e.kind) && !(e.kind === "finding" && e.payload?.kind === "goal_check")).length;
+  const actions = lev.filter((e) => ["main_spawn", "main_steer", "main_kill", "main_verify"].includes(e.kind) || (e.kind === "nudge" && e.payload?.by === "main_agent") || (e.kind === "agent_spawned" && e.payload?.role !== "main")).length;
+
+  const model = lev.find((e) => e.kind === "agent_spawned" && e.payload?.role === "main")?.payload?.model;
+  const stx = mainId ? liveTx.get(mainId) : null;
+  const mainStatus = !main ? "GA orchestrator"
+    : main.status !== "running" ? main.status
+    : !stx ? "connecting"
+    : stx.missing ? "down"
+    : stx.openTool ? `working: ${stx.openTool}`
+    : stx.thinking || stx.busy ? "working: thinking"
+    : "waiting for reports";
+  const statusTone = { running: "b-running", finished: "b-finished", killed: "b-killed", working: "b-running", down: "b-killed", connecting: "b-neutral", "waiting for reports": "b-violet" };
+  const lastMainAct = lev.filter((e) => e.agent_id === mainId || ["main_spawn", "main_steer", "main_kill", "main_verify"].includes(e.kind)).at(-1)?.t;
+
+  const agentItem = (a) => {
+    const act = agentActivity(a);
+    const title = agentTitle(a, ctx, model);
+    const dot = a.status === "running" ? `<span class="dot live${a.activeGpu ? " pulse" : ""}"></span>` : a.status === "killed" ? `<span class="dot" style="background:var(--red)"></span>` : `<span class="dot" style="background:var(--green)"></span>`;
+    const actText = a.status === "running" && act ? act.s : a.status;
+    const actTime = act ? ` · ${ago(act.t, S.now)}` : "";
+    return `<div class="sl-item ${selectedSession === a.id ? "active" : ""}" data-session="${esc(a.id)}">${dot}<div class="sl-main"><span class="name">${esc(title)}</span><span class="sl-act">${esc(actText)}${actTime}</span></div><span class="id">${esc(a.id)}</span></div>`;
+  };
   const list = `
-    <div class="sl-group">${icon("main")} Main agent</div>
-    ${item("__main", "Orchestrator · population control", `<span class="badge b-violet">GA</span>`, selectedSession === "__main")}
-    <div class="sl-group">${icon("agent")} Research agents <span class="faint">(${ags.length})</span></div>
-    ${ags.map((a) => item(a.id, `${esc(a.idea?.title || "thinking…")}`, `${a.status === "running" ? `<span class="dot live ${a.activeGpu ? "pulse" : ""}"></span>` : a.status === "killed" ? `<span style="color:var(--red)">${icon("x")}</span>` : `<span style="color:var(--green)">${icon("check")}</span>`}<span class="id">${esc(a.id)}</span>`, selectedSession === a.id)).join("")}`;
+    <div class="sl-group">${icon("main")} Orchestrator</div>
+    <div class="sl-item ${selectedSession === "__main" ? "active" : ""}" data-session="__main"><span class="dot live${mainStatus.startsWith("working") ? " pulse" : ""}"></span><div class="sl-main"><span class="name">Orchestrator${model ? ` (${esc(prettyModel(model))})` : ""}</span><span class="sl-act">${esc(mainStatus)}</span></div><span class="id">${esc((sel || "").slice(0, 8))}-main</span></div>
+    <div class="sl-group">${icon("agent")} Research agents <span class="faint">(${lags.length})</span></div>
+    ${lags.map(agentItem).join("") || `<div class="faint" style="padding:8px 12px">no agents in this launch</div>`}`;
+
+  const storyPane = (items, empty) => {
+    const shown = items.filter((i) => !i.sys);
+    const sysCount = items.length - shown.length;
+    return `<div class="story-bar"><label class="sys-toggle"><input type="checkbox" id="sys-toggle"${showSys ? " checked" : ""}> Show system events <span class="faint">(${sysCount} hidden)</span></label></div>
+      <div id="story-body" class="story-body">${(showSys ? items : shown).map(storyMsg).join("") || `<div class="empty">${empty}</div>`}</div>
+      <button type="button" class="latest-pill" id="latest-pill" hidden>↓ Latest</button>`;
+  };
+
   let head, body;
   if (selectedSession === "__main") {
-    head = `<div><div style="font-weight:600">Main agent · orchestrator</div><div class="muted small">spawns, crossovers, skill mutations, GPU grants, nudges, kills, promotions</div></div><span class="pill">${S.main.length} decisions</span>`;
-    body = S.main.slice().reverse().map(mainMsg).join("") || `<div class="empty">no decisions yet</div>`;
+    head = `<div><div style="font-weight:600">Orchestrator${model ? ` · ${esc(prettyModel(model))}` : ""}</div><div class="muted small">launch ${esc((sel || "").slice(0, 8))} · directs agents, reads reports, submits for verification${lastMainAct ? ` · active ${ago(lastMainAct, S.now)}` : ""}</div></div>
+      <div class="sv-meta"><span class="pill">${icon("activity")} ${running} running · ${reports} reports · ${actions} actions</span>
+      <span class="badge ${statusTone[mainStatus.split(":")[0]] || "b-neutral"}"><span class="dot"></span>${esc(mainStatus)}</span></div>`;
+    const txItems = stx && !stx.missing ? stx.items : [];
+    const story = lev.map((e) => storyLine(e, ctx)).filter(Boolean).concat(txItems).sort((a, b) => a.t < b.t ? -1 : 1).slice(-140);
+    body = storyPane(story, stx?.missing ? "orchestrator transcript unavailable" : "nothing yet");
   } else {
     const a = S.agents.get(selectedSession);
-    head = a ? `<div><div style="font-weight:600;display:flex;gap:8px;align-items:center">${esc(a.id)} ${statusBadge(a)} ${a.mode !== "seed" ? `<span class="badge b-neutral">${a.mode} of ${a.parents.join(" × ")}</span>` : ""}</div><div class="muted small">${esc(a.idea?.title || "")}</div></div><span class="pill">${fmtMoney(a.spent)} / $30</span>` : "";
-    body = a ? `<div class="rpc-tail-head">live transcript <span class="faint">· session/rpc.jsonl</span></div><div id="rpc-tail" class="rpc-tail"><div class="faint">loading…</div></div>` + a.events.slice().reverse().map(mainMsg).join("") : "";
+    const atx = a ? liveTx.get(a.id) : null;
+    const liveSub = atx?.missing ? " · transcript unavailable" : atx?.openTool ? ` · ${atx.openTool}` : atx?.thinking || atx?.busy ? " · working" : "";
+    head = a ? `<div><div style="font-weight:600;display:flex;gap:8px;align-items:center">${esc(a.id)} ${statusBadge(a)}</div><div class="muted small">${esc(agentTitle(a, ctx, model))}${esc(liveSub)}</div></div><span class="pill">${fmtMoney(a.spent)}</span>` : "";
+    const agentStory = a ? a.events.map((e) => storyLine(e, ctx)).filter(Boolean).concat(atx && !atx.missing ? atx.items : []).sort((x, y) => x.t < y.t ? -1 : 1).slice(-140) : [];
+    body = a ? storyPane(agentStory, "no transcript yet") : "";
   }
-  return `<div class="page-head"><div><h1>Main agent</h1><p>The orchestrator steering the population, and every research agent's session</p></div></div>
+  mainCtx = { launch: sel, mainId };
+  const picker = launches.length > 1 ? `<div class="launch-picker">${launches.map((l) => `<a class="tag ${l.id === sel ? "on" : ""}" href="#main/${l.id}">launch ${l.id.slice(0, 8)}<b>${fmtTime(l.started)}</b></a>`).join("")}</div>` : "";
+  return `<div class="page-head"><div><h1>Main agent</h1><p>What the orchestrator is doing, and what each agent is up to</p></div>${picker}</div>
     <div class="sessions"><div class="card session-list">${list}</div><div class="card session-view"><div class="sv-head">${head}</div><div class="sv-body">${body}</div></div></div>`;
-}
-const MSG_STYLE = { agent_spawned: ["branch", "var(--violet)", "var(--violet-bg)"], skill_injected: ["spark", "var(--amber)", "var(--amber-bg)"], skill_created: ["spark", "var(--violet)", "var(--violet-bg)"], promoted: ["crown", "var(--amber)", "var(--amber-bg)"], agent_killed: ["x", "var(--red)", "var(--red-bg)"], verdict: ["check", "var(--green)", "var(--green-bg)"], experiment_started: ["gpu", "var(--blue)", "var(--blue-bg)"], experiment_finished: ["flask", "var(--blue)", "var(--blue-bg)"], idea: ["bulb", "var(--amber)", "var(--amber-bg)"], finding: ["findings", "var(--violet)", "var(--violet-bg)"], nudge: ["alert", "var(--amber)", "var(--amber-bg)"], gpu_decision: ["gpu", "var(--slate)", "var(--slate-bg)"], provider_switch: ["swap", "var(--slate)", "var(--slate-bg)"], operator_steer: ["alert", "var(--violet)", "var(--violet-bg)"] };
-function mainMsg(e) {
-  const tone = e.payload?.severity === "critical" ? "red" : "amber";
-  const alertStyle = ["alert", `var(--${tone})`, `var(--${tone}-bg)`];
-  const [ic, fg, bg] = e.kind === "attention" ? alertStyle : MSG_STYLE[e.kind] || ["activity", "var(--slate)", "var(--slate-bg)"];
-  const [what, detail] = describe(e);
-  const gpu = e.gpu_type ? gpuChip(e.gpu_type, e.gpu_count) : "";
-  return `<div class="msg"><div class="ico" style="color:${fg};background:${bg}">${icon(ic)}</div><div><div class="bubble"><div class="h">${esc(what)} ${gpu}</div>${detail ? `<div class="b">${esc(detail)}</div>` : ""}</div><div class="t">${fmtTime(e.t)} · <span data-relative="${esc(e.t)}">${ago(e.t, S.now)}</span></div></div></div>`;
 }
 
 function pageFindings() {
@@ -833,7 +1126,21 @@ function bind() {
   document.querySelectorAll("[data-session]").forEach((el) => (el.onclick = () => { selectedSession = el.dataset.session; render(); }));
   document.querySelectorAll("[data-filter]").forEach((el) => (el.onclick = () => { findingFilter = el.dataset.filter; render(); }));
   document.querySelectorAll("[data-agent]").forEach((el) => { if (!el.classList.contains("node")) el.onclick = () => openDrawer(el.dataset.agent); });
-  if (selectedSession && selectedSession !== "__main") void refreshTranscript(selectedSession);
+  const sb = document.getElementById("story-body");
+  if (sb) {
+    sb.scrollTop = storyPinned ? sb.scrollHeight : storyScroll;
+    const pill = document.getElementById("latest-pill");
+    if (pill) { pill.hidden = storyPinned; pill.onclick = () => { storyPinned = true; sb.scrollTop = sb.scrollHeight; pill.hidden = true; }; }
+    sb.onscroll = () => {
+      storyPinned = sb.scrollTop + sb.clientHeight >= sb.scrollHeight - 60;
+      storyScroll = sb.scrollTop;
+      if (pill) pill.hidden = storyPinned;
+    };
+  }
+  const sysT = document.getElementById("sys-toggle");
+  if (sysT) sysT.onchange = () => { showSys = sysT.checked; render(); };
+  if (selectedSession === "__main" && mainCtx.launch) void refreshMainStory(mainCtx.launch, mainCtx.mainId);
+  else if (selectedSession && selectedSession !== "__main") void refreshTranscript(selectedSession);
 }
 
 // ---------- live transcript (session/rpc.jsonl via hub run-file endpoint) ----------
@@ -939,23 +1246,3 @@ new MutationObserver((muts) => {
     for (const n of m.addedNodes) n.nodeType === 3 ? (n.nodeValue = prettyIds(n.nodeValue)) : n.nodeType === 1 && prettifyTextNodes(n);
   }
 }).observe(document.body, { childList: true, subtree: true, characterData: true });
-
-
-// Real spend from Modal billing (all apps + model endpoints), polled every 2 min; falls back to the gateway's GPU estimate.
-let BILLING = null, billingAt = 0;
-async function refreshBilling(since) {
-  if (!since || Date.now() - billingAt < 120000) return;
-  billingAt = Date.now();
-  const r = await fetch(`api/billing?since=${encodeURIComponent(since)}`).catch(() => null);
-  if (!r || !r.ok) return;
-  BILLING = await r.json();
-  render();
-}
-function spentCard(S) {
-  refreshBilling(S.events[0]?.t);
-  if (!BILLING) return statCard("dollar", "Spent", fmtMoney(S.spent), "GPU estimate · loading Modal billing…");
-  const items = Object.entries(BILLING.by_item).filter(([, v]) => v >= 0.01);
-  const tip = items.map(([k, v]) => `${k}: ${fmtMoney(v)}`).join("\n");
-  const top = items.slice(0, 2).map(([k, v]) => `${k.replace(/^(ep-)?zerosearch-/, "")} ${fmtMoney(v)}`).join(" · ");
-  return `<div title="${esc(tip)}">${statCard("dollar", "Spent (Modal billing)", fmtMoney(BILLING.total_usd), `${esc(top)} · GPU est. ${fmtMoney(S.spent)}`)}</div>`;
-}

@@ -21,6 +21,13 @@ Commands:
   zs experiment run --exp-id E [--gpu L4] [--timeout 900] --tiles t1[,t2]
   zs experiment status <call_id>
   zs submit --exp-id E                       announce candidate for verification
+  zs report "<text>" [--exp-id E]            report to the orchestrator (main agent)
+  zs spawn --title T --brief B [--model M]   (main agent) spawn a sub-agent
+  zs continue --agent A --message M          (main agent) resume a paused sub-agent
+  zs stop --agent A --reason R               (main agent) retire a sub-agent
+  zs steer --agent A --message M             (main agent) steer a sub-agent
+  zs kill --agent A --reason R               (main agent) kill a sub-agent
+  zs verify --agent A --exp-id E             (main agent) verify a candidate
   zs lit search "<query>" [--n 10]           arXiv + Semantic Scholar paper search
   zs lit read <arxiv_id>                     abstract + method section (~6k chars)
 
@@ -212,6 +219,11 @@ def _submit(args) -> int:
     try:
         cameras = json.loads(path.read_text())
     except (OSError, ValueError):
+        # The sandbox's /runs mount can lag behind files the gateway just wrote;
+        # the hub reloads the volume, so ask it for the file.
+        status, fetched = hub(f"/runs/{AGENT_ID}/{exp}/file", params={"path": "out/cameras.json"})
+        cameras = fetched if status == 200 else None
+    if cameras is None:
         return _reject(exp, f"Missing or invalid registered camera JSON at {path}.")
     if not isinstance(cameras, dict):
         return _reject(exp, "out/cameras.json must map registered image names to camera objects.")
@@ -664,6 +676,43 @@ def main() -> int:
     p = sub.add_parser("submit")
     p.add_argument("--exp-id", required=True)
     p.set_defaults(fn=cmd_submit)
+
+    # Director mode: sub-agents report; the main agent drives through these.
+    # The orchestrator only accepts the main_* kinds from the main agent id.
+    p = sub.add_parser("report", help="report to the orchestrator")
+    p.add_argument("text"); p.add_argument("--exp-id", default="")
+    p.set_defaults(fn=lambda a: post_event("report", {"text": a.text, "exp_id": a.exp_id}))
+
+    p = sub.add_parser("spawn", help="(main agent) spawn a sub-agent")
+    p.add_argument("--title", required=True); p.add_argument("--brief", required=True)
+    p.add_argument("--model", default="")
+    p.set_defaults(fn=lambda a: post_event("main_spawn", {
+        "title": a.title, "brief": a.brief, "model": a.model}))
+
+    p = sub.add_parser("continue", help="(main agent) resume a paused sub-agent")
+    p.add_argument("--agent", required=True); p.add_argument("--message", required=True)
+    p.set_defaults(fn=lambda a: post_event("main_continue", {
+        "agent_id": a.agent, "message": a.message}))
+
+    p = sub.add_parser("stop", help="(main agent) retire a sub-agent")
+    p.add_argument("--agent", required=True); p.add_argument("--reason", required=True)
+    p.set_defaults(fn=lambda a: post_event("main_stop", {
+        "agent_id": a.agent, "reason": a.reason}))
+
+    p = sub.add_parser("steer", help="(main agent) steer a sub-agent")
+    p.add_argument("--agent", required=True); p.add_argument("--message", required=True)
+    p.set_defaults(fn=lambda a: post_event("main_steer", {
+        "agent_id": a.agent, "message": a.message}))
+
+    p = sub.add_parser("kill", help="(main agent) kill a sub-agent")
+    p.add_argument("--agent", required=True); p.add_argument("--reason", required=True)
+    p.set_defaults(fn=lambda a: post_event("main_kill", {
+        "agent_id": a.agent, "reason": a.reason}))
+
+    p = sub.add_parser("verify", help="(main agent) verify a candidate on hidden tiles")
+    p.add_argument("--agent", required=True); p.add_argument("--exp-id", required=True)
+    p.set_defaults(fn=lambda a: post_event("main_verify", {
+        "agent_id": a.agent, "exp_id": a.exp_id}))
 
     p = sub.add_parser("lit")
     sub4 = p.add_subparsers(dest="lit_cmd", required=True)

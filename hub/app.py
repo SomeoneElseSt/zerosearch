@@ -25,8 +25,13 @@ EVENT_LIMIT_MAX = 20_000
 ELO_START = 1500.0
 ELO_K = 32.0
 NEAR_DUP_THRESHOLD = 0.6
-VERIFY_INTERVAL_SECONDS = 180
+VERIFY_INTERVAL_SECONDS = 20
+# spawned by hand at 06:14Z before every submission was verified
+MANUALLY_VERIFIED_SUFFIXES = ("-a0-g0-025-splat-v3", "-a2-g0-030-seqdens-v2")
 MAX_DISPATCH_ATTEMPTS = 3
+
+COMMIT_INTERVAL_S = 3
+AGENTS_CACHE_S = 3
 
 app = modal.App(APP_NAME)
 hub_volume = modal.Volume.from_name(HUB_VOLUME_NAME, create_if_missing=True, version=2)
@@ -65,6 +70,29 @@ def api():
     archive_path = f"{HUB_MOUNT}/{ARCHIVE_FILE}"
     server_path = f"{HUB_MOUNT}/server.jsonl"
     lock = asyncio.Lock()
+
+    # Volume commits are slow and were done inline under the lock on every event
+    # POST, so writes queued and a failed commit became a 500 (lost event).
+    # Writers now mark the volume dirty; one background thread commits it.
+    import threading
+    commit_state = {"dirty": False}
+
+    def request_commit() -> None:
+        commit_state["dirty"] = True
+
+    def _committer() -> None:
+        while True:
+            time.sleep(COMMIT_INTERVAL_S)
+            if not commit_state["dirty"]:
+                continue
+            commit_state["dirty"] = False
+            try:
+                hub_volume.commit()
+            except Exception as error:
+                commit_state["dirty"] = True
+                print(f"hub volume commit failed, will retry: {error}", flush=True)
+
+    threading.Thread(target=_committer, daemon=True).start()
     api = FastAPI(title=APP_NAME)
 
     def slog(kind: str, commit: bool | None = None, **fields) -> None:
@@ -80,7 +108,7 @@ def api():
             if commit is None:
                 commit = kind != "request"
             if commit or time.time() - slog.last_commit > 10:
-                hub_volume.commit()
+                request_commit()
                 slog.last_commit = time.time()
         except Exception:
             pass
@@ -103,7 +131,7 @@ def api():
                 try:
                     fh.write(s)
                     if time.time() - self.last > 30:
-                        hub_volume.commit()
+                        request_commit()
                         self.last = time.time()
                 except Exception:
                     pass
@@ -206,8 +234,6 @@ def api():
                 owner = queue.get("agents", {}).get(agent)
                 if exp not in jobs and not rec.get("t_verdict"):
                     job = {"exp_id": exp, "agent_id": agent, "status": "queued", "attempts": 0}
-                    if owner and owner != exp:
-                        job.update(status="done", outcome="superseded")
                     jobs[exp] = job
                     sset("verification", queue)
 
@@ -321,7 +347,7 @@ def api():
                 ev["payload"] = {**(ev.get("payload") or {}), **derived}
             with open(events_path, "a") as f:
                 f.write(json.dumps(ev, separators=(",", ":")) + "\n")
-            hub_volume.commit()
+            request_commit()
         return {"ok": True, "t": ev["t"], **{f"derived_{k}": v for k, v in derived.items()}}
 
     @api.post("/verification/claim")
@@ -338,14 +364,17 @@ def api():
                 return {"job": None}
             jobs = queue.setdefault("jobs", {})
             owners = queue.setdefault("agents", {})
+            for exp_key, old in jobs.items():  # every submission is verified now; revive old supersedes
+                if exp_key.endswith(MANUALLY_VERIFIED_SUFFIXES):
+                    continue
+                if old.get("outcome") == "superseded" and old.get("status") == "done" and not old.get("call_id"):
+                    old.update(status="queued", outcome=None)
             eligible = []
             for exp, candidate in sget("candidates", {}).items():
                 agent = candidate.get("agent_id") or ""
                 if not agent.startswith(f"{launch_id}-") or not exp.startswith(f"{agent}-"):
                     continue
                 if candidate.get("t_verdict") or not candidate.get("t_submitted"):
-                    continue
-                if owners.get(agent, exp) != exp:
                     continue
                 job = jobs.get(exp, {})
                 if job.get("status") in ("running", "done"):
@@ -370,9 +399,6 @@ def api():
                    "attempts": jobs.get(exp, {}).get("attempts", 0) + 1}
             jobs[exp] = job
             owners[agent] = exp
-            for other_exp, other_job in jobs.items():
-                if other_exp != exp and other_job.get("agent_id") == agent and other_job.get("status") == "queued":
-                    other_job.update(status="done", outcome="superseded")
             queue["last_dispatch"] = current
             sset("verification", queue)
             slog("verification_dispatch", launch_id=launch_id, exp_id=exp,
@@ -392,6 +418,12 @@ def api():
             if body.get("status") == "done":
                 job["status"] = "done"
                 job["outcome"] = body.get("outcome", "verdict")
+            if body.get("status") == "failed":
+                # The verify call crashed before a verdict: re-queue until attempts run out.
+                if job["attempts"] < MAX_DISPATCH_ATTEMPTS:
+                    job.update(status="queued", retryable=True, error=body.get("error"))
+                else:
+                    job.update(status="done", outcome="verify_failed", error=body.get("error"))
             if body.get("attempt") == job["attempts"] and job["status"] == "queued":
                 if body.get("call_id"):
                     job["call_id"] = body["call_id"]
@@ -447,8 +479,18 @@ def api():
         limit = min(limit, EVENT_LIMIT_MAX)
         return {"events": out[-limit:] if limit else out, "count": len(out)}
 
+    agents_cache: dict = {}
+
     @api.get("/agents")
     def get_agents():
+        hit = agents_cache.get("v")
+        if hit and time.time() - hit[0] < AGENTS_CACHE_S:
+            return hit[1]
+        body = _agents_body()
+        agents_cache["v"] = (time.time(), body)
+        return body
+
+    def _agents_body():
         agents = sget("agents", {})
         spend = sget("spend", {})
         cands = sget("candidates", {})
@@ -495,7 +537,7 @@ def api():
             sset("archive", archive)
             with open(archive_path, "a") as f:
                 f.write(json.dumps(entry, separators=(",", ":")) + "\n")
-            hub_volume.commit()
+            request_commit()
         return {
             "ok": True,
             "id": entry["id"],
@@ -539,7 +581,7 @@ def api():
             ev = {"t": now(), "agent_id": body.get("agent_id"), "kind": "killswitch", "payload": {"on": on}}
             with open(events_path, "a") as f:
                 f.write(json.dumps(ev, separators=(",", ":")) + "\n")
-            hub_volume.commit()
+            request_commit()
         return {"ok": True, "on": on}
 
     @api.get("/killswitch")
@@ -590,12 +632,16 @@ def api():
 
         base = _safe_exp_dir(agent_id, exp_id)
         target = (base / path).resolve()
-        if not str(target).startswith(str(base.resolve())) or not target.is_file():
+        if not str(target).startswith(str(base.resolve())):
             raise HTTPException(404, "file not found")
-        try:
-            runs_volume.reload()
-        except Exception:
-            pass
+        if not target.is_file():
+            # Files written by gateway GPU jobs are invisible until this mount reloads.
+            try:
+                runs_volume.reload()
+            except Exception:
+                pass
+        if not target.is_file():
+            raise HTTPException(404, "file not found")
         return FileResponse(str(target))
 
     return api

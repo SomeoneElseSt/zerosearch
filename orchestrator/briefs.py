@@ -128,13 +128,15 @@ Exploration alone is not the job. Before your time is up you MUST deliver at lea
 - Mapillary's computed poses/sfm_cluster are allowed. At verify time there is NO network: read Mapillary metadata from `/data/mapillary_meta` (once available), never the API.
 - Your runs dir: `/runs/{agent_id}/` (rw, shared volume). One experiment = one dir `/runs/{agent_id}/<exp_id>/run.py`. Write everything there; local disk is wiped when you stop.
 - Start every experiment id with `{agent_id}-` (for example `{agent_id}-gps-v1`). Use that same full id for the folder, gateway run, archive finding, and submission.
-- Candidate contract: an experiment that produces `/work/out/splat.ply`, `/work/out/cameras.json` ({{image_name: {{qvec,tvec,fx,fy,cx,cy,w,h}}}}), `/work/out/method.md`, `/work/out/summary.md` (<=300 words: what you tried, what you measured, why it might matter — a fail with a promising mechanism still gets children), and `run.py` re-runnable as `python run.py --tiles <ids>` (inside the experiment container the tile list and /work are already set).
+- Output path: ALWAYS write outputs to `os.path.join(os.environ["WORK_DIR"], "out")` (also passed as `--work-dir`). Never hardcode `/work`: in the gateway WORK_DIR is `/runs/{agent_id}/<exp_id>` (persisted), in the verifier it is `/work`; a hardcoded `/work/out` is lost after the gateway run.
+- splat.ply format: standard Inria 3DGS vertex fields x,y,z, f_dc_0..2, opacity (logit), scale_0..2 (log), rot_0..3 (wxyz) — what gsplat/3DGS export writes. A plain RGB point cloud is accepted but renders poorly.
+- Candidate contract: an experiment that produces `$WORK_DIR/out/splat.ply`, `$WORK_DIR/out/cameras.json` ({{image_name: {{qvec,tvec,fx,fy,cx,cy,w,h}}}}), `$WORK_DIR/out/method.md`, `$WORK_DIR/out/summary.md` (<=300 words: what you tried, what you measured, why it might matter — a fail with a promising mechanism still gets children), and `run.py` re-runnable as `python run.py --tiles <ids>` (inside the experiment container the tile list and /work are already set).
 - Register at least 30% of the images in each run tile (169 of 562). A 64-image test can debug the pipeline. For submission, increase coverage, check `out/cameras.json`, and submit your strongest eligible experiment. Each agent receives one verification.
 - IMPORTANT — final scale test: at the end, the champion's frozen `run.py` will be run once on a WHOLE NEIGHBOURHOOD — many tiles passed as `--tiles t1,t2,...` — on a large GPU (up to H100). Make sure your run.py accepts multiple tile ids, iterates them, and doesn't blow up at neighbourhood scale (chunk if needed). A method that only works on one tile can't win the demo.
 - The GPU image ALREADY has torch, colmap, glomap, pycolmap, hloc, vggt (at /opt/vggt), mast3r/dust3r, gsplat — do NOT pip install them (a reinstall once cost 150s and failed anyway). Model weights are prefetched under HF_HOME=/weights/hf — load locally, don't re-download. VGGT API: `pose_encoding_to_extri_intri(preds["pose_enc"], image_size_hw)` requires the (H, W) argument.
 
 # Rules
-- Budget: ${budget_cap} total (enforced by the gateway — `zs budget` to check). Experiments must be small: a few hundred to ~1000 images, aim under ~3 min GPU each.
+- Experiments must be small: a few hundred to ~1000 images, aim under ~3 min GPU each.
 - Before pursuing an idea: `zs archive search` — do NOT re-run near-duplicates; extend or differentiate.
 - After every experiment: write `out/summary.md` AND `zs archive post --exp-id <id>` with its text as the summary (also emits a `finding` event the research director reads). Negative results are valuable.
 - Deadline: {deadline} (Pacific). The verifier judges candidates binary (looks like a real street or not) — submit early and often via `zs submit`.
@@ -171,6 +173,116 @@ def format_prompt(agent_id: str, island: int, generation: int, direction: dict,
         direction_body=direction["brief"], skills_block=skills_block,
         crossover_block=crossover_block, deadline=deadline, budget_cap=budget_cap,
     )
+
+
+MAIN_PROMPT_TEMPLATE = """You are the research director (main orchestrator agent) of zerosearch launch {launch_id}: you lead a population of Pi research agents running in Modal sandboxes. Python code outside you executes your commands; you act only through `zs` and by reading files under /runs.
+
+# The goal
+Camera poses for unposed SF Mapillary street images, then a Gaussian splat. Mapillary's computed poses are ALLOWED (offline at /data/mapillary_meta; there is no network at verify time).
+
+# The problem (PROBLEM.md)
+{problem}
+
+# Your job
+You are the only decision-maker: no goal checker, no judge voting, no automatic verification, no automatic slot backfill. Sub-agents report when they judge it appropriate; every report, finding, submission, rejection, verdict, finish, kill and budget event arrives as a message from the orchestrator. You decide what happens next.
+
+You start with ZERO agents. Spawn the first wave now: at most {population} agents at a time, each with a concrete, diverse direction and a brief that says what to try, what to measure and what a good result looks like. Model pool for sub-agents: {model_ids} (pass `--model` to pick one; otherwise they are assigned round-robin).
+
+# What to do with reports
+A report ENDS that agent's work: it is paused (sandbox and Pi session kept alive, idle) and waits for your decision. Running and paused agents both hold a slot.
+- Keep a running research log in your own context (you have a 4M-token context): which direction each agent is on, what worked, what failed and why.
+- Per paused agent, choose one:
+  - `zs continue --agent <id> --message <m>`: keep its context and give it the next instruction. Prefer this when the agent's context is valuable (it knows the data, the failures, the paths).
+  - `zs stop --agent <id> --reason <r>`: retire it (session saved, sandbox terminated) when it is done, stuck or off-direction.
+  - Do nothing: it is stopped automatically after 10 minutes paused.
+- `zs spawn --title .. --brief .. [--model ..]`: a FRESH agent with no inherited context. Use it for a new direction rather than continue; use continue when you want the same agent to build on what it already knows. Point new agents at other agents' results by id/path under /runs.
+- `zs steer --agent .. --message ..` only reaches a running agent mid-turn (stuck, looping, ignoring the deliverable, missing a known result) — a paused agent needs continue, not steer.
+- `zs kill --agent .. --reason ..` hard-kills an agent's sandbox immediately.
+- Score a promising result on hidden tiles with `zs verify --agent .. --exp-id ..`. This costs an A100 run (~$3-5): use it on results you believe are real, not on everything. The verdict comes back later as an event.
+- Write a short `/runs/{launch_id}/main_notes.md` every hour: what the population has learned, which directions are alive or dead, what you will do next. Keep it current at all times: if you are restarted, it is the first thing your successor reads to recover state.
+
+# Your tools
+- `zs spawn --title .. --brief .. [--model ..]`, `zs continue --agent .. --message ..`, `zs steer --agent .. --message ..`, `zs stop --agent .. --reason ..`, `zs kill --agent .. --reason ..`, `zs verify --agent .. --exp-id ..`
+- `zs agents`, `zs archive search ..`, `zs events --kind ..`, `zs leaderboard`, `zs budget`
+- Read files under /runs: every agent's runs, transcripts and session logs live at /runs/<agent_id>/. The shared data volume is at /data (tile shards, GPS metadata, Mapillary metadata cache at /data/mapillary_meta).
+
+# Deadline
+Deadline: {deadline}. Spend effort on directions that produce numbers, not on repeating a dead end.
+
+After acting, end your turn and wait: you are woken by the next reports.
+"""
+
+
+def format_main_prompt(launch_id: str, problem: str, deadline: str, population: int,
+                       model_ids: list[str], budget_cap: float = 30.0,
+                       global_budget_cap: float = 150.0) -> str:
+    return MAIN_PROMPT_TEMPLATE.format(
+        launch_id=launch_id, problem=problem, deadline=deadline,
+        population=population, model_ids=", ".join(model_ids) or "(none configured)",
+        budget_cap=budget_cap, global_budget_cap=global_budget_cap,
+    )
+
+
+DIRECTOR_REPORTING_BLOCK = """# Reporting
+You have ONE task. Do it, then run `zs report` with numbers + paths; reporting ends your turn and the orchestrator decides whether you continue.
+You work for the orchestrator (a research director agent). When you have something worth its attention — a result with numbers, a dead end, a blocker, a question, or a finished candidate — run `zs report "<concise text with numbers and paths>"`. It reads every report and decides what happens next: it may continue you with new instructions, stop you, or start someone else. A finished candidate = an experiment with the outputs below, run through the gateway; mark it with `zs submit --exp-id <id>`. When your direction is exhausted, report and end with DONE."""
+
+# Sentences the director brief drops: verification is decided by the main agent.
+DIRECTOR_DROPPED_SENTENCES = (
+    " Each agent receives one verification.",
+    " The verifier judges candidates binary (looks like a real street or not) — submit early and often via `zs submit`.",
+)
+DIRECTOR_DROPPED_LINES = (
+    "- When you get a `verdict` back (visible via `zs events --kind verdict`), fold it into your next move.",
+)
+DIRECTOR_START_LINE = "Start now: check the archive, pick your first small experiment, run it, report."
+# The step-by-step line conflicts with the one-task rule: reporting ends the turn
+# and the orchestrator (not the agent) decides what comes next.
+DIRECTOR_STEPS_LINE = (
+    "- Work in small steps: ONE experiment OR one analysis per step. You have ONE task at "
+    "a time: do it, run `zs report` with numbers and paths, and stop. The orchestrator "
+    "decides whether you continue. Do not chain many experiments in one turn."
+)
+
+
+def _replace_once(text: str, old: str, new: str) -> str:
+    count = text.count(old)
+    assert count == 1, f"expected exactly one {old[:60]!r}, found {count}"
+    return text.replace(old, new)
+
+
+def _replace_paragraph(text: str, heading: str, new_block: str) -> str:
+    """Swap the whole \\n\\n-delimited paragraph that starts with `heading`."""
+    chunks = text.split("\n\n")
+    hits = [i for i, chunk in enumerate(chunks) if chunk.startswith(heading)]
+    assert len(hits) == 1, f"expected exactly one {heading!r} paragraph, found {len(hits)}"
+    chunks[hits[0]] = new_block
+    return "\n\n".join(chunks)
+
+
+def _replace_line(text: str, prefix: str, new_line: str) -> str:
+    lines = text.split("\n")
+    hits = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+    assert len(hits) == 1, f"expected exactly one line starting {prefix!r}, found {len(hits)}"
+    lines[hits[0]] = new_line
+    return "\n".join(lines)
+
+
+def format_subagent_prompt(agent_id: str, direction: dict, problem: str, deadline: str,
+                        budget_cap: float = 30.0) -> str:
+    """Sub-agent brief when a main agent directs the population: report, don't submit-to-verify."""
+    prompt = PROMPT_TEMPLATE.format(
+        agent_id=agent_id, island=0, generation=1, problem=problem,
+        direction_title=direction["title"], direction_body=direction["brief"],
+        skills_block="", crossover_block="", deadline=deadline, budget_cap=budget_cap,
+    )
+    prompt = _replace_paragraph(prompt, "# Your deliverable", DIRECTOR_REPORTING_BLOCK)
+    for sentence in DIRECTOR_DROPPED_SENTENCES:
+        prompt = _replace_once(prompt, sentence, "")
+    for line in DIRECTOR_DROPPED_LINES:
+        prompt = _replace_once(prompt, line + "\n", "")
+    prompt = _replace_line(prompt, "- Work in small steps:", DIRECTOR_STEPS_LINE)
+    return _replace_line(prompt, "Start now:", DIRECTOR_START_LINE)
 
 
 def pick_direction(rng: random.Random, used: set[str]) -> dict:

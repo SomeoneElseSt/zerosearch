@@ -94,6 +94,9 @@ def save_snapshot(orch) -> None:
             "seq": orch.seq, "seed_cursor": orch.seed_cursor,
             "used_directions": sorted(orch.used_directions),
             "started_at": orch.started_at,
+            # Main-agent commands / reports already handled: a resumed process
+            # must never execute them twice (spawn floods, duplicate replies).
+            "dedupe": orch.dedupe_state() if hasattr(orch, "dedupe_state") else {},
             "config": {
                 "population": orch.population_size, "islands": orch.n_islands,
                 "model_ids": orch.model_ids, "checker_model_id": orch.checker_model_id,
@@ -188,8 +191,12 @@ def reconstruct(orch) -> str:
                                  ("sandbox_id", "session_id", "turns", "nudges",
                                   "started_at", "max_seconds")
                                  if meta.get(k) not in (None, "")})
-            if meta.get("state") in ("done", "killed", "error"):
+            if meta.get("state") in ("done", "killed", "error", "stopped"):
                 spawned[aid]["state"] = "terminal"
+            elif meta.get("state") == "paused":
+                # Paused agents are still alive and waiting for a decision: adopt
+                # them without prompting, and keep them paused.
+                spawned[aid]["state"] = "paused"
 
     # Config: snapshot > hub launch record > log parse > events inference.
     try:
@@ -255,7 +262,7 @@ def reconstruct(orch) -> str:
     orch.plateau.best = max(ratings) if ratings else float("-inf")
     orch.plateau.best_since = last_promoted_t or orch.started_at
 
-    live = [m for m in spawned.values() if m["state"] == "running"]
+    live = [m for m in spawned.values() if m["state"] in ("running", "paused")]
     for m in live:
         m["direction"] = direction_for_resume(m["direction_id"])
     orch._resume_live = live
@@ -373,7 +380,12 @@ def _adopt_one(orch, meta: dict):
     agent.nudges = int(meta.get("nudges") or 0)
     agent.sandbox_id = meta["sandbox_id"]
     agent.session_id = meta.get("session_id") or ""
-    if agent.adopt(session_path=meta.get("session_path") or ""):
+    paused = meta.get("state") == "paused"
+    if agent.adopt(session_path=meta.get("session_path") or "", resume_prompt=not paused):
+        if paused:
+            agent.state = "paused"
+            agent.paused_at = time.time()
+            agent.pause_reason = "adopted paused"
         return agent
     return None
 

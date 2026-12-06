@@ -32,6 +32,7 @@ import llm  # noqa: E402
 import resume  # noqa: E402
 import seeds  # noqa: E402
 import skills_gen  # noqa: E402
+import supervisor  # noqa: E402
 from hub_client import Hub  # noqa: E402
 
 AGENT_IMAGE_DIR = "/opt/pi"
@@ -52,7 +53,16 @@ MAX_TURNS = 40
 KILLSWITCH_POLL_SECONDS = 30
 HANDOFF_WAIT_SECONDS = 90  # 2 lease-poll cycles + yield drain margin
 YIELD_DRAIN_SECONDS = 15
-SPEND_POLL_SECONDS = 60
+SUBMIT_SOFT_FRAC = 0.5   # of agent lifetime: "build the submission now"
+SUBMIT_HARD_FRAC = 0.8   # of agent lifetime: "submit best run, even rough"
+SUBMIT_SOFT_MSG = ("Half your time is gone and you haven't submitted yet — build your "
+                   "end-to-end submission now: pick your strongest experiment, get "
+                   "out/cameras.json (>=30% registered) + splat + method.md + summary.md "
+                   "through a gateway run, then `zs submit --exp-id <id>`.")
+SUBMIT_HARD_MSG = ("Time is almost up — submit your best run now, even rough: "
+                   "`zs submit --exp-id <your best>`. A rough candidate beats none; "
+                   "an agent that never submits is not finished.")
+MAIN_STEER_TARGETS = {"main", "orchestrator", "coordinator", "director"}
 SANDBOX_TIMEOUT_SECONDS = 12 * 3600
 
 
@@ -93,10 +103,13 @@ class Agent:
         self.last_wd_check = 0.0
         self.last_progress_t = 0.0
         self.turn_started_t = time.time()
+        self.submit_soft_steered = False
+        self.submit_hard_steered = False
+        self.lifetime_seconds = max_seconds  # adopt() extends it to elapsed+remaining
         self.wrap_nudged = False
         self.turns = 0
         self.nudges = 0
-        self.state = "starting"  # starting|running|done|killed|error
+        self.state = "starting"  # starting|running|paused|done|stopped|killed|error
         self.stop_reason = ""
         self.last_activity = ""
         self.exit_code: int | None = None
@@ -150,6 +163,8 @@ class Agent:
                     "provider": {"maxRetries": 6, "maxRetryDelayMs": 120000,
                                  "timeoutMs": 120000},
                 }
+                if self.model_id.startswith("subq-"):
+                    settings["defaultProvider"] = "subq"
                 content = json.dumps(settings, indent=2)
             self.sandbox.filesystem.write_text(content, path)
             try:
@@ -192,9 +207,10 @@ class Agent:
         threading.Thread(target=self._read_stdout, daemon=True).start()
         threading.Thread(target=self._drain_stderr, daemon=True).start()
 
-    def adopt(self, session_path: str = "") -> bool:
+    def adopt(self, session_path: str = "", resume_prompt: bool = True) -> bool:
         """Re-attach a live sandbox after an orchestrator restart: verify identity,
-        clear stale procs, refresh tooling, relaunch the driver on the saved session."""
+        clear stale procs, refresh tooling, relaunch the driver on the saved session.
+        resume_prompt=False adopts without prompting (e.g. a paused agent)."""
         try:
             self.sandbox = modal.Sandbox.from_id(self.sandbox_id)
             _, out, _ = pi_sandbox.run(self.sandbox, "cat /etc/zs.json 2>/dev/null || true")
@@ -205,6 +221,13 @@ class Agent:
             if cfg.get("ZS_AGENT_ID") and cfg["ZS_AGENT_ID"] != self.id:
                 raise RuntimeError(
                     f"sandbox {self.sandbox_id} belongs to {cfg['ZS_AGENT_ID']}")
+            # Rebase the budget clock BEFORE killing the stale driver: its argv
+            # --max-seconds counts from its own launch — subtract its age, not
+            # the agent's lifetime (double-subtracting shrinks it to the floor).
+            _, drv, _ = pi_sandbox.run(self.sandbox, resume.DRIVER_PROBE)
+            m = resume.DRIVER_PROBE_RE.search(drv or "")
+            if m:
+                self.max_seconds = max(120, int(m.group(2)) - int(m.group(1)))
             pi_sandbox.run(self.sandbox, resume.KILL_STALE)
             fs = self.sandbox.filesystem
             fs.copy_from_local(str(ORCH_DIR / "driver.py"), f"{AGENT_IMAGE_DIR}/driver.py")
@@ -215,7 +238,8 @@ class Agent:
                 _, sess_out, _ = pi_sandbox.run(self.sandbox, resume.SESSIONS_LS)
                 session = (sess_out or "").strip()
             elapsed = time.time() - self.started_at
-            self.max_seconds = max(120, int(self.max_seconds - elapsed))
+            self.max_seconds = max(120, int(self.max_seconds))
+            self.lifetime_seconds = int(elapsed) + self.max_seconds
             self._launch_driver(session=session)
         except Exception as error:
             self.state = "error"
@@ -225,7 +249,8 @@ class Agent:
         self.state = "running"
         self.log(f"[{self.id}] adopted sandbox={self.sandbox_id} "
                  f"session={'yes' if session else 'fresh'} remaining={self.max_seconds}s")
-        self.send({"cmd": "prompt", "message": resume.RESUME_PROMPT})
+        if resume_prompt:
+            self.send({"cmd": "prompt", "message": resume.RESUME_PROMPT})
         return True
 
     def _drain_stderr(self) -> None:
@@ -337,6 +362,8 @@ class Orchestrator:
         self._resume_terminal: list[dict] = []
         self._steer_seen: set = set()
         self._steer_init = False
+        self._submitted: dict[str, list[str]] = {}  # agent_id -> exp_ids submitted
+        self._main_steer: list[str] = []          # operator notes for the main agent
         self._prev_lease_token = ""
 
         self.hub = Hub(self.hub_url, __import__("os").environ.get("ZEROSEARCH_TOKEN", ""))
@@ -346,9 +373,6 @@ class Orchestrator:
         self.used_directions: set[str] = set()
         self._attention_seen: dict[str, float] = {}
         self.spawn_fail_streak = 0
-        self._last_spend_check = 0.0
-        self._spend_warned: set[float] = set()
-        self._opening_hour_spend: float | None = None
         self.seq = 0
         self.seed_ideas, self.seed_notes = seeds.load(ORCH_DIR / "SEED_IDEAS.md")
         self.seed_cursor: dict[int, int] = {}
@@ -410,48 +434,6 @@ class Orchestrator:
             "source": source, "severity": severity,
             "message": message[:500], "fix": fix})
 
-    def _total_launch_spend(self) -> float:
-        """Use workspace billing from launch time, with live hub costs as a floor."""
-        since = datetime.datetime.fromtimestamp(self.started_at, datetime.timezone.utc)
-        hub_total = sum(
-            float(ev.get("cost_usd") or 0) for ev in self.hub.events(since=since.isoformat(), limit=0)
-            if (ev.get("agent_id") or "").startswith(f"{self.launch_id}-")
-        )
-        try:
-            now = datetime.datetime.now(datetime.timezone.utc)
-            rows = modal.Workspace.from_context().billing.report(
-                start=since, end=now, resolution="h")
-            opening_hour = sum(float(row.cost) for row in rows if row.interval_start < since)
-            if self._opening_hour_spend is None:
-                self._opening_hour_spend = opening_hour
-            later_hours = sum(float(row.cost) for row in rows if row.interval_start >= since)
-            billed_since_launch = later_hours + max(0.0, opening_hour - self._opening_hour_spend)
-            return max(hub_total, billed_since_launch)
-        except Exception as error:
-            self.log(f"billing report failed, using hub spend: {error}")
-        return hub_total
-
-    def _spend_watch(self) -> bool:
-        """Global spend watcher; returns True when the cap is blown."""
-        if time.time() - self._last_spend_check < SPEND_POLL_SECONDS:
-            return False
-        self._last_spend_check = time.time()
-        total = self._total_launch_spend()
-        frac = total / self.global_budget_cap if self.global_budget_cap else 0
-        for threshold in (0.5, 0.8):
-            if frac >= threshold and threshold not in self._spend_warned:
-                self._spend_warned.add(threshold)
-                self._attention("spend", "warn",
-                    f"launch spend ${total:.2f} = {frac:.0%} of ${self.global_budget_cap:.0f} cap",
-                    "watch the next checkpoint; killswitch fires at 100%")
-        if frac >= 1.0:
-            self._attention("spend", "critical",
-                f"launch spend ${total:.2f} hit ${self.global_budget_cap:.0f} cap",
-                "killswitch turned on automatically; decide whether to restart with a new cap")
-            self.hub.set_killswitch(True)
-            return True
-        return False
-
     def _dispatch_verification(self) -> None:
         status, response = self.hub._request("/verification/claim", "POST", {"launch_id": self.launch_id})
         job = response.get("job") if status == 200 else None
@@ -490,7 +472,10 @@ class Orchestrator:
                        if self._research_entry(c.get("agent_id"), c.get("exp_id") or c.get("id"))]
         plateaued = self.plateau.update(leaderboard)
         explore_p = ga.annealed_explore(time.time(), self.started_at, self.deadline)
-        exploring = self.preflight or self.rng.random() < explore_p or not leaderboard
+        # Exploit can start before the first verdict: submissions, finished
+        # experiments and findings are pickable evidence too.
+        exploring = self.preflight or self.rng.random() < explore_p \
+            or not (leaderboard or self._has_evidence())
 
         parent = None
         crossover = None
@@ -566,20 +551,72 @@ class Orchestrator:
             for value in (agent_id, exp_id)
         )
 
+    def _has_evidence(self) -> bool:
+        """Any pickable lineage evidence: submissions, finished runs, findings."""
+        if self._submitted:
+            return True
+        try:
+            return bool(self.hub.events(kind="experiment_finished", limit=5)
+                        or self.hub.events(kind="finding", limit=5))
+        except Exception:
+            return False
+
+    def _evidence_candidates(self, findings: list) -> list[dict]:
+        """Synthesize pickable lineages from pre-verdict evidence so the main
+        agent can exploit before the first verdict lands."""
+        cands: dict[str, dict] = {}
+        for aid, exps in self._submitted.items():
+            for exp in exps:
+                cands[exp] = {"exp_id": exp, "agent_id": aid, "submitted": True}
+        try:
+            for ev in self.hub.events(kind="experiment_finished", limit=60):
+                p = ev.get("payload") or {}
+                exp, aid = p.get("exp_id"), ev.get("agent_id")
+                if exp and aid and p.get("status") == "ok":
+                    cands.setdefault(exp, {"exp_id": exp, "agent_id": aid, "status": "ok"})
+        except Exception:
+            pass
+        for ev in findings:
+            p = ev.get("payload") or {}
+            exp, aid = p.get("exp_id"), ev.get("agent_id")
+            if exp and aid:
+                cands.setdefault(exp, {"exp_id": exp, "agent_id": aid, "status": "finding"})
+        return list(cands.values())[:25]
+
+    def _main_agent_notes(self) -> str:
+        """Drain queued operator steer into a notes block for the main agent."""
+        if not self._main_steer:
+            return ""
+        notes = "Operator direction (steered by the human operator):\n" + \
+            "\n".join(f"- {m}" for m in self._main_steer)
+        self._main_steer.clear()
+        return notes
+
     def _select_parent(self, leaderboard: list, island: int) -> dict | None:
         """Main agent selection: LLM reads recent finding summaries + verdicts and picks the
         most promising lineage — failed verdicts included. Softmax is the fallback."""
         candidates = [c for c in leaderboard if c.get("exp_id") or c.get("id")]
-        if not candidates:
-            return None
         findings = [ev for ev in self.hub.events(kind="finding", limit=40)
                     if self._research_entry(ev.get("agent_id"), (ev.get("payload") or {}).get("exp_id"))]
+        if not candidates:
+            candidates = self._evidence_candidates(findings)
+        if not candidates:
+            return None
+        submissions = {
+            "submitted": {aid: exps for aid, exps in self._submitted.items()},
+            "not_submitted": sorted(set(self.agents) - set(self._submitted)),
+        }
+        notes = self.seed_notes
+        operator_notes = self._main_agent_notes()
+        if operator_notes:
+            notes += "\n\n" + operator_notes
         pick = None
         used_model = self.orchestrator_model_id
-        if findings:
+        if findings or candidates:
             pick = llm.pick_promising(
                 self.orchestrator_model_id, findings, candidates,
-                reasoning_effort="high", extra_notes=self.seed_notes,
+                reasoning_effort="high", extra_notes=notes,
+                submissions=submissions,
                 on_429=lambda n, recovered: self.hub.event(
                     "finding", agent_id="orchestrator",
                     payload={"kind": "llm_429", "model": self.orchestrator_model_id,
@@ -595,7 +632,7 @@ class Orchestrator:
                 pick = llm.pick_promising(
                     llm.SUBQ_MODEL_ID, findings, candidates,
                     base_url=llm.SUBQ_URL, on_attention=self._attention,
-                    extra_notes=self.seed_notes)
+                    extra_notes=notes, submissions=submissions)
                 if pick is None:
                     self._attention("orchestrator", "warn",
                         "main agent selection: orchestrator model and SubQ both failed; "
@@ -731,6 +768,7 @@ class Orchestrator:
         self._retire(agent)
 
     def _handle_record(self, agent: Agent, record: dict) -> None:
+        supervisor.note_record(agent, record)
         driver_event = record.get("driver")
         if driver_event == "ready":
             agent.session_id = str(record.get("session_id") or "")
@@ -784,7 +822,7 @@ class Orchestrator:
         if verdict["status"] != "not_yet":
             # Not a candidate verdict — those come from the verifier only. Logged as a
             # finding so the timeline shows the goal-checker working.
-            self.hub.event("finding", agent_id=agent.id, payload={
+            self.hub.event("goal_check", agent_id=agent.id, payload={
                 "kind": "goal_check", "turn": agent.turns,
                 "status": verdict["status"], "reason": verdict["reason"],
             })
@@ -794,11 +832,6 @@ class Orchestrator:
             return
         if agent.turns >= MAX_TURNS:
             self._kill_agent(agent, "turn cap reached (generation ends)")
-            return
-        budget = self.hub.budget(agent.id)
-        if float(budget.get("spent", 0)) >= self.budget_cap:
-            self._kill_agent(agent, "budget exceeded")
-            self.hub.event("budget_exceeded", agent_id=agent.id, payload=budget)
             return
         # Otherwise keep it going. Even "met" gets a follow-up: submit, then extend.
         nudge = verdict.get("next") or "Continue."
@@ -831,6 +864,26 @@ class Orchestrator:
         if agent.proc and not agent.proc_running():
             agent.state = "done"
             return
+        # Deadline steers toward the deliverable: an agent with no submission
+        # is not finished (lifetime = full budget, incl. pre-adopt time).
+        if agent.id not in self._submitted:
+            elapsed = time.time() - agent.started_at
+            lifetime = agent.lifetime_seconds or self.agent_max_seconds
+            frac = elapsed / lifetime if lifetime > 0 else 0
+            if frac >= SUBMIT_HARD_FRAC and not agent.submit_hard_steered:
+                agent.submit_hard_steered = True
+                self.log(f"[{agent.id}] {frac:.0%} of lifetime, no submission — submit steer")
+                self.hub.event("nudge", agent_id=agent.id, payload={
+                    "deadline": True, "frac": round(frac, 2),
+                    "reason": "submit your best run now"})
+                agent.send({"cmd": "steer", "message": SUBMIT_HARD_MSG})
+            elif frac >= SUBMIT_SOFT_FRAC and not agent.submit_soft_steered:
+                agent.submit_soft_steered = True
+                self.log(f"[{agent.id}] {frac:.0%} of lifetime, no submission — build steer")
+                self.hub.event("nudge", agent_id=agent.id, payload={
+                    "deadline": True, "frac": round(frac, 2),
+                    "reason": "build your end-to-end submission now"})
+                agent.send({"cmd": "steer", "message": SUBMIT_SOFT_MSG})
         if silent > IDLE_KILL_SECONDS or agent.nudges >= MAX_NUDGES and silent > IDLE_NUDGE_SECONDS:
             self._kill_agent(agent, f"idle {int(silent)}s after {agent.nudges} nudges")
             return
@@ -854,8 +907,23 @@ class Orchestrator:
             return [a for a in running if a.island == int(m.group(1))]
         return [a for a in running if a.id == target]
 
+    def _refresh_submissions(self) -> None:
+        """Track which agents have a candidate_submitted event (the deliverable)."""
+        try:
+            for ev in self.hub.events(kind="candidate_submitted", limit=0):
+                aid = ev.get("agent_id")
+                if not aid:
+                    continue
+                exps = self._submitted.setdefault(aid, [])
+                exp = (ev.get("payload") or {}).get("exp_id")
+                if exp and exp not in exps:
+                    exps.append(exp)
+        except Exception:
+            pass
+
     def _poll_operator_steer(self) -> None:
-        """Forward operator_steer hub events to agents as steer commands."""
+        """Forward operator_steer hub events to agents as steer commands;
+        target=main queues the message onto the next main-agent prompt."""
         try:
             events = self.hub.events(kind="operator_steer", limit=0)
         except Exception:
@@ -875,6 +943,12 @@ class Orchestrator:
             if not message:
                 continue
             target = str(p.get("target") or p.get("agent_id") or "")
+            if target.strip().lower() in MAIN_STEER_TARGETS:
+                self._main_steer.append(message)
+                self.log(f"operator steer -> main agent (next selection prompt): {message[:120]}")
+                self.hub.event("nudge", agent_id="orchestrator", payload={
+                    "operator": True, "target": "main", "message": message[:300]})
+                continue
             targets = self._steer_targets(target)
             self.log(f"operator_steer target={target or '?'}: "
                      f"{len(targets)} agent(s) — {message[:120]}")
@@ -1128,12 +1202,11 @@ class Orchestrator:
         if self.hub.killswitch():
             self.log("killswitch ON — launch skipped")
             return 1
-        self._total_launch_spend()
         state = modal.Dict.from_name("zerosearch-hub-state")
         self._state_dict = state
         if not self.resume_id:
-            # Global per-agent cap the gateway enforces — a resume must not
-            # clobber the live run's value (and a foreign launch never writes it).
+            # Informational only (hub /budget display): nothing enforces a cap.
+            # A resume must not clobber the live run's value.
             state["budget_cap_usd"] = self.budget_cap
         launch_rec = {
             "deadline": self.deadline, "preflight": self.preflight,
@@ -1149,12 +1222,12 @@ class Orchestrator:
             except Exception:
                 pass
         state[f"launch:{self.launch_id}"] = launch_rec
-        self.log(f"launch {self.launch_id}: agent cap=${self.budget_cap:.2f}, global cap=${self.global_budget_cap:.2f}")
         if not self._take_lease(state):
             return 1
         self._wait_for_handoff(state)
         island_cycle = self._island_cycle
         threads: list[threading.Thread] = []
+        main_supervisor = supervisor.Supervisor(self)
         last_killswitch_poll = 0.0
         stopped = False
 
@@ -1167,11 +1240,6 @@ class Orchestrator:
             self.log(f"adopted {len(adopted)}/{len(self._resume_live)} live agents")
 
         while time.time() < self.deadline and not stopped:
-            # Global spend watcher (50/80% attention, killswitch at cap)
-            if self._spend_watch():
-                self.log("global spend cap hit — killswitch ON")
-                stopped = True
-                break
             # Killswitch / deadline / lease handoff
             if time.time() - last_killswitch_poll > KILLSWITCH_POLL_SECONDS:
                 last_killswitch_poll = time.time()
@@ -1185,7 +1253,9 @@ class Orchestrator:
                     stopped = True
                     break
                 self._poll_operator_steer()
+                self._refresh_submissions()
             self._dispatch_verification()
+            main_supervisor.maybe_review()
             # Backfill empty slots
             active = [a for a in self.agents.values() if a.state == "running"]
             if len(active) < self.population_size and (not self.preflight or self.seq < self.population_size):

@@ -9,13 +9,13 @@
 
 Options for start: --population N --islands N --model-id HOST --hub-url URL
                    --gateway-url URL --deadline-epoch TS --budget-cap USD --dry-run
+                   --mode {ga,director}
 On --resume, flags left at their defaults are rebuilt from hub state, the
 launch record and agent_spawned events; pass a flag to override.
 """
 
 import argparse
 import json
-import math
 import os
 import secrets as pysecrets
 import subprocess
@@ -110,6 +110,7 @@ def start(args) -> int:
         "deadline_epoch": deadline,
         "dry_run": args.dry_run,
         "preflight": args.preflight,
+        "mode": args.mode,
         "log_path": f"/runs/{launch_id}/orchestrator.log",
     }
     if args.resume:
@@ -148,11 +149,8 @@ def start(args) -> int:
     if not args.resume and deadline <= time.time():
         print("Start requires a future deadline.", file=sys.stderr)
         return 1
-    if any(not math.isfinite(cap) or cap <= 0 for cap in (args.budget_cap, args.global_budget_cap)):
-        print("Budget caps must be positive finite amounts.", file=sys.stderr)
-        return 1
-    if args.preflight and (args.population != 2 or args.global_budget_cap > 10):
-        print("Preflight requires two agents and a global cap of at most $10.", file=sys.stderr)
+    if args.preflight and args.population != 2:
+        print("Preflight requires two agents.", file=sys.stderr)
         return 1
     import modal
 
@@ -228,6 +226,10 @@ def main() -> int:
     p.add_argument("--resume", default="", metavar="LAUNCH_ID",
                    help="restart on an existing launch: rebuild state from hub+volume, "
                         "adopt live agent sandboxes (flags at defaults are reconstructed)")
+    p.add_argument("--mode", choices=["ga", "director"], default="ga",
+                   help="orchestrator mode: 'ga' (population loop) or 'director' "
+                        "(a main agent directs the population; it has no automatic "
+                        "verification/supervisor/backfill)")
     s = sub.add_parser("steer", help="steer a live agent or the main agent: "
                                    "run.py steer --target <agent_id|all|0|1|2|a0|island:1|main> --message '...'")
     s.add_argument("--target", required=True,

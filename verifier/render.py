@@ -13,6 +13,7 @@ import numpy as np
 
 RENDER_W = 960
 RENDER_H = 540
+POINT_CLOUD_SCALE_M = 0.05  # default splat radius for plain point-cloud plys
 MAX_ANISOTROPY = 8.0  # render-time cap on splat elongation (needle streaks)
 
 
@@ -21,17 +22,31 @@ def load_splat_ply(ply_path: Path, device="cuda") -> dict:
     import torch
     from plyfile import PlyData
 
-    ply = PlyData.read(str(ply_path))["vertex"]
+    # mmap=False: plyfile memory-maps by default, and the mapping keeps the file
+    # descriptor open on the volume across commit()/reload("open files preventing
+    # the operation"). Read it fully instead.
+    ply = PlyData.read(str(ply_path), mmap=False)["vertex"]
     n = ply.count
 
     def col(name, i=None):
         key = f"{name}_{i}" if i is not None else name
-        return np.asarray(ply.data[key], dtype=np.float32)
+        # A field inside the structured ply dtype has a non-multiple-of-4 stride;
+        # torch.from_numpy rejects it ("strides not a multiple of the element byte
+        # size"), so copy every column into a contiguous array.
+        return np.ascontiguousarray(np.asarray(ply.data[key], dtype=np.float32))
 
+    fields = set(ply.data.dtype.names)
     means = np.stack([col("x"), col("y"), col("z")], axis=1)
-    scales = np.stack([col("scale", i) for i in range(3)], axis=1)
-    quats = np.stack([col("rot", i) for i in range(4)], axis=1)
-    opac = col("opacity")
+    # Plain point clouds (no 3DGS fields) still get scored: small isotropic, opaque splats.
+    if "scale_0" in fields:
+        scales = np.stack([col("scale", i) for i in range(3)], axis=1)
+    else:
+        scales = np.full((n, 3), np.log(POINT_CLOUD_SCALE_M), dtype=np.float32)
+    if "rot_0" in fields:
+        quats = np.stack([col("rot", i) for i in range(4)], axis=1)
+    else:
+        quats = np.tile(np.array([1, 0, 0, 0], dtype=np.float32), (n, 1))
+    opac = col("opacity") if "opacity" in fields else np.full(n, 4.0, dtype=np.float32)
     if "f_dc_0" in ply.data.dtype.names:
         dc = np.stack([col("f_dc", i) for i in range(3)], axis=1)
         rgb = np.clip(0.5 + 0.28209479177387814 * dc, 0.0, 1.0)

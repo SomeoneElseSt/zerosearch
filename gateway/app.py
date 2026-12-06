@@ -2,7 +2,7 @@
 
 `run_experiment(agent_id, exp_id, gpu, timeout_s, tiles, gpu_count, allow_hidden)`
 is a Modal Function (SDK-callable) that enforces, in order:
-  killswitch -> agent budget ($30 cap) -> dev-tiles-only -> global <=8-GPU
+  killswitch -> dev-tiles-only -> global <=8-GPU
   semaphore (modal.Dict conditional-put slots with leases) -> then runs
   /runs/<agent_id>/<exp_id>/run.py inside the prebuilt image with cityzero-sf
   read-only at /data, the exp dir at /work, weights read-only at /weights.
@@ -275,40 +275,10 @@ def _release_slots(keys: list[str]) -> None:
             pass
 
 
-def _agent_has_passing_verdict(agent_id: str) -> bool:
-    """Scale GPUs are reserved for runs whose method already passed the verifier."""
-    for cand in _sget("candidates", {}).values():
-        if cand.get("agent_id") == agent_id and cand.get("pass"):
-            return True
-    return False
-
-
-def _decide_gpu(
-    requested: str, count: int, agent_id: str, justification: str, remaining_usd: float
-) -> tuple[str, int, str]:
-    """Grant / downgrade the requested GPU. Queueing itself is the semaphore's
-    job. Policy (woolly-gong, ARCH.md): proxy-tile/basic -> L4, mid -> L40S,
-    A100/H100 only for scale tests after a passing verdict."""
-    base, _ = requested, count
-    justification = (justification or "").strip()
-    if base in ("A100-80GB", "H100"):
-        if not _agent_has_passing_verdict(agent_id):
-            return "L40S", min(count, 2), (
-                f"downgraded {base}: scale GPUs require a prior passing verdict"
-            )
-        if not justification:
-            return "L40S", min(count, 2), (
-                f"downgraded {base}: scale tests need a justification"
-            )
-        return base, count, f"granted {base}: passed-verdict scale test"
-    if base == "L40S":
-        est = _rate(base) * count * MAX_TIMEOUT_S / 3600.0
-        if est > remaining_usd:
-            return "L4", count, f"downgraded L40S: est ${est:.2f} > remaining ${remaining_usd:.2f}"
-        return base, count, "granted L40S (mid tier)"
-    if base == "L4":
-        return base, count, "granted L4 (default tier)"
-    return base, count, "granted cpu"
+def _decide_gpu(requested: str, count: int) -> tuple[str, int, str]:
+    """Grant the requested GPU as-is. Capacity (the GPU semaphore / slot limit)
+    is the only constraint; there is no tier or budget gate."""
+    return requested, count, f"granted {requested}"
 
 
 def _hidden_tile_ids() -> set[str]:
@@ -576,14 +546,9 @@ def run_experiment(
     if not (Path(RUNS_MOUNT) / agent_id / exp_id / "run.py").exists():
         return _reject("no_run_py", f"/runs/{agent_id}/{exp_id}/run.py not found")
 
-    spent = float(_sget("spend", {}).get(agent_id, 0.0))
-    cap = float(_sget("budget_cap_usd", 30.0))
-
     requested_gpu = f"{base}:{count}" if count > 1 else base
     if base != "cpu":
-        base, count, reason = _decide_gpu(
-            base, count, agent_id, justification, cap - spent
-        )
+        base, count, reason = _decide_gpu(base, count)
         _post_event(
             {
                 "agent_id": agent_id,
@@ -601,22 +566,6 @@ def run_experiment(
             }
         )
     result["granted_gpu"] = f"{base}:{count}" if count > 1 else base
-
-    estimate = _rate(base) * count * timeout_s / 3600.0
-    if spent + estimate > cap:
-        result["status"] = "budget_exceeded"
-        result["error"] = f"spent ${spent:.3f} + est ${estimate:.3f} > cap ${cap:.2f}"
-        _post_event(
-            {
-                "agent_id": agent_id,
-                "kind": "budget_exceeded",
-                "gpu_type": base,
-                "gpu_count": count,
-                "cost_usd": 0.0,
-                "payload": {"exp_id": exp_id, "spent": spent, "estimate": estimate, "cap": cap},
-            }
-        )
-        return result
 
     held: list[str] = []
     if base != "cpu":
