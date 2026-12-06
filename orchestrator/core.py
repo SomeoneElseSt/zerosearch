@@ -758,11 +758,12 @@ class Orchestrator:
         index = resume._sandbox_index()
         self.log(f"  {len(index)} live pi sandboxes discovered")
         for m in self._resume_live:
-            entry = index.get(m["id"]) or {}
+            entry = index.get(m.get("id")) or {}
             sid = m.get("sandbox_id") or entry.get("sandbox_id", "")
-            cap = entry.get("driver_max_seconds") or m["max_seconds"]
-            remaining = max(0, int(cap - (time.time() - m["started_at"])))
-            self.log(f"  {m['id']}: state={m['state']} "
+            cap = entry.get("driver_max_seconds") or m.get("max_seconds") or 0
+            started = m.get("started_at") or time.time()
+            remaining = max(0, int(cap - (time.time() - started)))
+            self.log(f"  {m.get('id')}: state={m.get('state')} "
                      f"sandbox={sid or 'NOT FOUND'} remaining={remaining}s "
                      f"session={'yes' if entry.get('session_path') else '?'} "
-                     f"dir={m['direction_id']}")
+                     f"dir={m.get('direction_id') or ''}")

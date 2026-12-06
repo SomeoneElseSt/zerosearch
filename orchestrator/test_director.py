@@ -494,6 +494,48 @@ def test_snapshot_volume_fallback():
     return "snapshot: falls back to the runs volume when /runs is not mounted (local dry-run)"
 
 
+def test_adopt_tolerates_incomplete_snapshot():
+    import json as _json
+    import tempfile
+    import types
+
+    orch = make_orchestrator({})
+    orch.launch_id = LIVE
+    orch.agents = {}
+    orch.agent_max_seconds = 1800
+    orch.deadline = 0.0
+    # Old snapshot entry: no skills, direction_id, max_seconds, started_at, model_id.
+    snapshot = {"launch_id": LIVE, "config": {},
+                "agents": {f"{LIVE}-x": {"state": "running"}}}
+
+    class StubDict:
+        def get(self, key, default=None):
+            return default
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "agents.json"
+        path.write_text(_json.dumps(snapshot))
+        original_path, original_modal = resume.snapshot_path, resume.modal
+        resume.snapshot_path = lambda o: path
+        resume.modal = types.SimpleNamespace(
+            Dict=types.SimpleNamespace(from_name=lambda name: StubDict()))
+        try:
+            summary = resume.reconstruct(orch)
+        finally:
+            resume.snapshot_path, resume.modal = original_path, original_modal
+    assert "1 agents (1 live [0 paused], 0 terminal)" in summary, summary
+    meta = orch._resume_live[0]
+    assert "skills" not in meta, meta  # the key the live resume crashed on
+    agent = resume._agent_from_meta(orch, meta)
+    assert agent.id == f"{LIVE}-x", agent.id
+    assert agent.skills == [], agent.skills
+    assert agent.direction["id"] == "resumed", agent.direction
+    assert agent.max_seconds == 1800, agent.max_seconds
+    assert agent.model_id == "model-a", agent.model_id
+    assert agent.started_at > 0 and agent.sandbox_id == "" and agent.session_id == ""
+    return "adopt: an incomplete snapshot entry (no skills/direction/max_seconds) still builds an agent"
+
+
 def main():
     checks = (test_forward_reports, test_report_aborts_then_pauses,
               test_turn_settle_forwards_and_pauses, test_continue_and_stop,
@@ -501,7 +543,7 @@ def main():
               test_main_respawn, test_restart_prompt, test_subagent_prompt,
               test_resume_dedupe, test_dedupe_snapshot, test_no_budget_kill,
               test_resume_live_launch_shape, test_deprecated_mode_flag_still_parses,
-              test_snapshot_volume_fallback)
+              test_snapshot_volume_fallback, test_adopt_tolerates_incomplete_snapshot)
     for check in checks:
         print("ok:", check())
     print("all director tests passed")

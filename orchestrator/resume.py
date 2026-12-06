@@ -304,20 +304,31 @@ def adopt_all(orch) -> list:
     return adopted
 
 
-def _adopt_one(orch, meta: dict):
+def _agent_from_meta(orch, meta: dict):
+    """Build the Agent for a resume entry. Snapshot entries written by older
+    code may lack skills/direction/max_seconds/started_at/model_id: default
+    every one of them instead of trusting the snapshot to be complete."""
     from core import Agent  # late import: resume is imported by core
+    direction = meta.get("direction") or direction_for_resume(meta.get("direction_id") or "")
+    model_id = meta.get("model_id") or (orch.model_ids[0] if orch.model_ids else "")
     agent = Agent(
-        agent_id=meta["id"], prompt="", direction=meta.get("direction") or "",
+        agent_id=meta["id"], prompt="", direction=direction,
         skills=meta.get("skills") or [], parent_id=meta.get("parent_id"), hub=orch.hub,
-        model_id=meta["model_id"], hub_url=orch.hub_url,
+        model_id=model_id, hub_url=orch.hub_url,
         gateway_url=orch.gateway_url, log=orch.log,
-        max_seconds=meta.get("max_seconds") or 2700, launch_id=orch.launch_id,
+        max_seconds=int(meta.get("max_seconds") or orch.agent_max_seconds or 2700),
+        launch_id=orch.launch_id,
     )
-    agent.started_at = meta.get("started_at") or time.time()
+    agent.started_at = float(meta.get("started_at") or time.time())
     agent.turns = int(meta.get("turns") or 0)
     agent.nudges = int(meta.get("nudges") or 0)
-    agent.sandbox_id = meta["sandbox_id"]
+    agent.sandbox_id = meta.get("sandbox_id") or ""
     agent.session_id = meta.get("session_id") or ""
+    return agent
+
+
+def _adopt_one(orch, meta: dict):
+    agent = _agent_from_meta(orch, meta)
     paused = meta.get("state") == "paused"
     if agent.adopt(session_path=meta.get("session_path") or "", resume_prompt=not paused):
         if paused:
