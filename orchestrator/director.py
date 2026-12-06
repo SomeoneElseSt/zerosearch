@@ -23,6 +23,7 @@ import modal
 import briefs
 import core
 import resume
+import reviewer
 
 MAIN_MODEL_ID = "subq-savant-latest"
 MAIN_SUFFIX = "main"
@@ -95,6 +96,9 @@ class DirectorOrchestrator(core.Orchestrator):
         self._acks: list[tuple[float, str]] = []  # success notes, batched to main
         self._proc_started_at = time.time()
         self._last_main_spawn = 0.0
+        self._next_review = time.time() + reviewer.REVIEW_INTERVAL_SECONDS
+        self._review_thread: threading.Thread | None = None
+        self._last_review_trend = ""
 
     # ---- identity helpers ----------------------------------------------
 
@@ -589,8 +593,13 @@ class DirectorOrchestrator(core.Orchestrator):
         paused = [a.id for a in self._paused_subagents()]
         free = max(0, self.population_size - len(running) - len(paused))
         hours = max(0.0, (self.deadline - time.time()) / 3600)
+        portfolio = reviewer.portfolio([
+            {"id": a.id, "title": (a.direction or {}).get("title") or a.id}
+            for a in self._subagents()])
+        trend = self._last_review_trend or "n/a"
         return (f"[Status] running: {', '.join(running) or 'none'} | "
                 f"paused: {', '.join(paused) or 'none'} | free slots: {free} | "
+                f"Portfolio: {portfolio} | best metric trend: {trend} | "
                 f"{hours:.1f}h to deadline")
 
     def _handle_report_event(self, agent_id: str) -> None:
@@ -637,6 +646,42 @@ class DirectorOrchestrator(core.Orchestrator):
         if not lines:
             return
         self._reply_main(main, "[Reports]\n" + "\n".join(lines) + "\n\n" + self._report_footer())
+
+    # ---- fresh-eyes review ----------------------------------------------
+
+    def _maybe_start_review(self) -> None:
+        if time.time() < self._next_review:
+            return
+        if self._review_thread is not None and self._review_thread.is_alive():
+            return
+        self._next_review = time.time() + reviewer.REVIEW_INTERVAL_SECONDS
+        self._review_thread = threading.Thread(target=self._run_review, daemon=True)
+        self._review_thread.start()
+
+    def _review_input(self) -> str:
+        running = [{"id": a.id, "title": (a.direction or {}).get("title") or a.id}
+                   for a in self._subagents()]
+        return reviewer.build_review_input(
+            self.launch_id,
+            reviewer.read_main_notes(self.launch_id, core.RUNS_DIR),
+            reviewer.collect_findings(self.hub, self.launch_id),
+            running)
+
+    def _run_review(self) -> None:
+        """One short-lived LLM call; never blocks the loop, never raises."""
+        try:
+            input_text = self._review_input()
+        except Exception as error:
+            self.log(f"fresh-eyes review skipped: could not build input ({error})")
+            return
+        reply = reviewer.call_reviewer(input_text, log=self.log)
+        if not reply:
+            self.log("fresh-eyes review skipped: reviewer call failed")
+            return
+        self._last_review_trend = reviewer.metric_trend(reply)
+        self.hub.event("review", agent_id=self._main_id(), payload={"text": reply})
+        self._tell_main("[Fresh-eyes review] " + reply)
+        self.log(f"fresh-eyes review delivered ({len(reply)} chars)")
 
     # ---- operator steer ------------------------------------------------
 
@@ -687,6 +732,7 @@ class DirectorOrchestrator(core.Orchestrator):
         self._execute_main_commands()
         self._forward_reports()
         self._flush_stale_acks()
+        self._maybe_start_review()
         return True
 
     def run(self) -> int:

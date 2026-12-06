@@ -29,7 +29,8 @@ import time
 from pathlib import Path
 
 import modal
-from modal.exception import SandboxFilesystemNotFoundError
+from modal.exception import FunctionTimeoutError, SandboxFilesystemNotFoundError
+from modal.exception import TimeoutError as ModalTimeoutError
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "image"))
 from base import base_image  # shared prebuilt image (torch, gsplat, vggt, colmap)
@@ -60,6 +61,8 @@ except Exception:
     hub_secret, _has_hub_secret = None, False
 
 RUNS_MOUNT = "/runs"
+MAX_PARALLEL_TILES = 3
+STAGE_HEARTBEAT_S = 60
 
 
 # ---------------------------------------------------------------- tiles ----
@@ -829,6 +832,63 @@ def _judge_attention() -> None:
         )
 
 
+def _verify_stage(agent_id: str, exp_id: str, stage: str, status: str,
+                  *, tile_index: int | None = None, seconds: float | None = None) -> None:
+    payload = {"stage": stage, "status": status}
+    if tile_index is not None:
+        payload["tile_index"] = tile_index
+    if seconds is not None:
+        payload["seconds"] = round(seconds, 1)
+    _emit_event("verify_stage", agent_id, payload, exp_id)
+
+
+def _wait_verify_stage(call, agent_id: str, exp_id: str, stage: str, tile_index: int) -> dict:
+    started = time.monotonic()
+    _verify_stage(agent_id, exp_id, stage, "running", tile_index=tile_index)
+    while True:
+        try:
+            result = call.get(timeout=STAGE_HEARTBEAT_S)
+        except FunctionTimeoutError:
+            result = {"status": "timeout"}
+        except ModalTimeoutError:
+            _verify_stage(agent_id, exp_id, stage, "running", tile_index=tile_index,
+                          seconds=time.monotonic() - started)
+            continue
+        except Exception as exc:
+            print(f"verify {exp_id} {stage} {tile_index}: {type(exc).__name__}: {exc}", flush=True)
+            result = {"status": "error"}
+        status = "failed" if result.get("status", "ok") != "ok" else "done"
+        _verify_stage(agent_id, exp_id, stage, status, tile_index=tile_index,
+                      seconds=time.monotonic() - started)
+        return result
+
+
+@app.function(
+    image=cpu_image,
+    secrets=[hub_secret] if _has_hub_secret else [],
+    timeout=3450,
+    max_containers=MAX_PARALLEL_TILES,
+)
+def verify_tile(agent_id: str, exp_id: str, tile: str, tile_index: int,
+                tile_image_count: int, min_fraction: float, champion_dir: str | None,
+                verify_timeout_s: int, replay_gpu: str) -> dict:
+    """Each pipeline uses at most one GPU at a time, including across candidates."""
+    vexp = f"{exp_id}--v{tile_index}"
+    replay = verify_exec.spawn(
+        agent_id, vexp, [tile], timeout_s=verify_timeout_s, replay_gpu=replay_gpu,
+    )
+    res = _wait_verify_stage(replay, agent_id, exp_id, "replay", tile_index)
+    if res.get("status") != "ok":
+        return {"replay": res}
+    job_id = f"{agent_id}--{exp_id}--{tile}"
+    render = inspect_and_render.spawn(
+        f'{res["work_dir"]}/out', tile_image_count, job_id,
+        tile=tile, champion_dir=champion_dir, min_fraction=min_fraction,
+    )
+    insp = _wait_verify_stage(render, agent_id, exp_id, "render", tile_index)
+    return {"replay": res, "inspection": insp}
+
+
 def _verify_impl(agent_id: str, exp_id: str, judge: str,
                  hidden_tiles: list[str] | None, max_tiles: int,
                  verify_timeout_s: int, replay_gpu: str, allow_promotion: bool) -> dict:
@@ -847,44 +907,50 @@ def _verify_impl(agent_id: str, exp_id: str, judge: str,
     if not hidden:
         return {"ok": False, "pass": False, "reason": "no_hidden_tiles"}
 
-    # 1) re-run the agent's pipeline on hidden tiles. Outputs + run.log live
-    #    ONLY on zerosearch-private (agents never see hidden ids/outputs);
-    #    billed to the verifier, not the agent's $30.
-    rel_outs = []
-    verify_cost = 0.0
-    for i, tile in enumerate(hidden):
-        vexp = f"{exp_id}--v{i}"
-        res = verify_exec.remote(agent_id, vexp, [tile], timeout_s=verify_timeout_s, replay_gpu=replay_gpu)
-        private_vol.reload()
-        verify_cost += res.get("cost_usd", 0.0)
-        if res.get("status") != "ok":
-            _write_verify_detail(agent_id, exp_id, {"rerun_failed": {
-                "hidden_idx": i, "status": res.get("status"),
-                "stderr_tail": res.get("stdout_tail")}})
-            return {"ok": True, "pass": False, "stage": "rerun",
-                    "reason": f"rerun_failed:{res.get('status', 'error')}",
-                    "verify_cost_usd": round(verify_cost, 4)}
-        rel_outs.append((tile, res["work_dir"]))
-
-    # 2) floors + render + fraction-vs-champion + judges per tile.
-    #    pass needs: floors ok, registered_fraction >= max(0.30, 1.25x
-    #    champion's fraction on that tile), and checklist majority yes.
     tile_image_counts = _tile_image_counts(hidden)
+    champion = _load_state().get("champion")
+    champ_fracs = (champion or {}).get("fractions") or {}
+    thresholds = {
+        tile: max(config.MIN_FRACTION_PASS, config.FRACTION_VS_CHAMPION * champ_fracs.get(tile, 0.0))
+        for tile in hidden
+    }
+    _verify_stage(agent_id, exp_id, "tiles", "queued")
+    calls = [
+        verify_tile.spawn(
+            agent_id, exp_id, tile, i, tile_image_counts[tile], thresholds[tile],
+            _champion_tile_output(champion, tile) if champion else None,
+            verify_timeout_s, replay_gpu,
+        )
+        for i, tile in enumerate(hidden)
+    ]
+    evidence = [call.get() for call in calls]
+    private_vol.reload()
+    verify_cost = sum(result["replay"].get("cost_usd", 0.0) for result in evidence)
+    for i, result in enumerate(evidence):
+        res = result["replay"]
+        if res.get("status") == "ok":
+            continue
+        _write_verify_detail(agent_id, exp_id, {"rerun_failed": {
+            "hidden_idx": i, "status": res.get("status"),
+            "stderr_tail": res.get("stdout_tail")}})
+        _verify_stage(agent_id, exp_id, "tiles", "failed")
+        return {"ok": True, "pass": False, "stage": "rerun",
+                "reason": f"rerun_failed:{res.get('status', 'error')}",
+                "verify_cost_usd": round(verify_cost, 4)}
+    if any(result["inspection"].get("status", "ok") != "ok" for result in evidence):
+        _verify_stage(agent_id, exp_id, "tiles", "failed")
+        return {"ok": False, "pass": False, "stage": "render", "reason": "verify_failed",
+                "verify_cost_usd": round(verify_cost, 4)}
+    _verify_stage(agent_id, exp_id, "tiles", "done")
+    _verify_stage(agent_id, exp_id, "judge", "running")
     tile_results = {}
     all_pass = True
     ab_wins, ab_n, compared_tiles = 0, 0, 0
-    state = _load_state()
-    champion = state.get("champion")
-    champ_fracs = (champion or {}).get("fractions") or {}
     cand_fracs = {}
 
-    for tile, work_dir in rel_outs:
-        job_id = f"{agent_id}--{exp_id}--{tile}"
-        thr = max(config.MIN_FRACTION_PASS, config.FRACTION_VS_CHAMPION * champ_fracs.get(tile, 0.0))
-        champion_dir = _champion_tile_output(champion, tile) if champion else None
-        insp = inspect_and_render.remote(f"{work_dir}/out", tile_image_counts[tile], job_id,
-                                         tile=tile, champion_dir=champion_dir, min_fraction=thr)
-        private_vol.reload()
+    for tile, result in zip(hidden, evidence):
+        thr = thresholds[tile]
+        insp = result["inspection"]
         if not insp["floors"]["ok"]:
             tile_results[tile] = {"pass": False, "floors": insp["floors"]}
             all_pass = False
@@ -921,9 +987,12 @@ def _verify_impl(agent_id: str, exp_id: str, judge: str,
         all_pass = all_pass and bool(tile_results[tile]["pass"])
         _judge_attention()  # judge endpoint auth/credit errors -> Steve
 
-    beats_champion = compared_tiles == len(rel_outs) and ab_wins > ab_n / 2
+    beats_champion = compared_tiles == len(hidden) and ab_wins > ab_n / 2
     _judge_attention()
+    _verify_stage(agent_id, exp_id, "judge", "done")
     verdict_pass = bool(all_pass)
+    private_vol.reload()
+    state = _load_state()
     state.setdefault("fractions", {})[exp_id] = cand_fracs
 
     # 4) Elo + champion bookkeeping. Promotion only on A-vs-B majority.
@@ -935,10 +1004,11 @@ def _verify_impl(agent_id: str, exp_id: str, judge: str,
         ra, rb = judge_mod.elo_update(ra, rb, score, k=config.ELO_K)
         elo[champion["exp_id"]] = rb
     elo[exp_id] = ra
-    promoted = verdict_pass and beats_champion and allow_promotion
+    promoted = verdict_pass and beats_champion and allow_promotion and state.get("champion") == champion
     if promoted:
         state["champion"] = {"exp_id": exp_id, "agent_id": agent_id,
-                             "tile_outputs": {tile: f"{work}/out" for tile, work in rel_outs},
+                             "tile_outputs": {tile: f'{result["replay"]["work_dir"]}/out'
+                                              for tile, result in zip(hidden, evidence)},
                              "rating": ra,
                              "fractions": cand_fracs}
     state["history"].append({"t": time.time(), "agent_id": agent_id, "exp_id": exp_id,

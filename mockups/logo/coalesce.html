@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f7f7f8, #101114);
+    --panel: light-dark(#fff, #191b20);
+    --line: light-dark(#ececef, #2c3038);
+    --text: light-dark(#111113, #f1f3f7);
+    --muted: light-dark(#60606c, #aeb5c1);
+    --faint: light-dark(#6f6f7a, #a1a9b8);
+    --blue: light-dark(#1d4ed8, #a9c5ff);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px; background: var(--bg); color: var(--text);
+         font-family: -apple-system, "SF Pro", "Inter", "Segoe UI", sans-serif; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+  .lead { font-size: 12.5px; color: var(--muted); margin-bottom: 26px; max-width: 780px; }
+  .opt { border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+         padding: 18px 20px; margin-bottom: 18px; }
+  .opt-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; gap: 24px; }
+  .opt-name { font-weight: 700; font-size: 13px; white-space: nowrap; }
+  .opt-meta { font-size: 11.5px; color: var(--muted); text-align: right; }
+  .mock { display: flex; gap: 20px; align-items: stretch; flex-wrap: wrap; }
+  .tile { border-radius: 10px; border: 1px solid var(--line); padding: 14px 18px; display: flex; align-items: center; }
+  .tile.d { color-scheme: dark; background: var(--bg); color: #f1f3f7; }
+  .tile.l { color-scheme: light; background: var(--bg); color: #111113; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .logo svg { width: 30px; height: 30px; display: block; }
+  .brand-name { font-weight: 700; font-size: 16px; letter-spacing: -0.01em; }
+  .brand-sub { font-size: 11.5px; color: var(--muted); }
+  .sizes { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+  .sizes svg { display: block; }
+  .fav16 svg { width: 16px; height: 16px; }
+  .fav32 svg { width: 32px; height: 32px; }
+  .fav48 svg { width: 48px; height: 48px; }
+  .sizelbl { font-size: 10px; color: var(--faint); text-align: center; margin-top: 4px; }
+  .sizes > div { display: flex; flex-direction: column; align-items: center; }
+</style>
+</head>
+<body>
+<h1>coalesce — iterations v2</h1>
+<div class="lead">Fix from v1: a half-arc reads as "C", not "0" — all variants now use a ~290°+ ring with the particle chain bridging the gap. Same six pushes.</div>
+
+<!-- V1 · Balanced -->
+<div class="opt">
+  <div class="opt-head"><span class="opt-name">V1 · Balanced</span>
+    <span class="opt-meta">290° ring, 4 bridging dots tapering up + one accent particle still inbound</span></div>
+  <div class="mock">
+    <div class="tile d"><div class="brand">
+      <div class="logo"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="3.1" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="2.5"/><circle cx="5.54" cy="15.09" r="2.1"/><circle cx="6.13" cy="12.41" r="1.7"/><circle cx="7.4" cy="9.98" r="1.3"/></g><circle cx="4.1" cy="9.7" r="1.8" fill="var(--blue)"/></svg></div>
+      <div><div class="brand-name">zerosearch</div><div class="brand-sub">autoresearch · Modal</div></div>
+    </div></div>
+    <div class="tile d sizes">
+      <div class="fav16"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="4" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="3"/><circle cx="5.54" cy="15.09" r="2.5"/><circle cx="6.13" cy="12.41" r="2.1"/><circle cx="7.4" cy="9.98" r="1.7"/></g><circle cx="4.1" cy="9.7" r="2.2" fill="var(--blue)"/></svg><div class="sizelbl">16</div></div>
+      <div class="fav32"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="3.1" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="2.5"/><circle cx="5.54" cy="15.09" r="2.1"/><circle cx="6.13" cy="12.41" r="1.7"/><circle cx="7.4" cy="9.98" r="1.3"/></g><circle cx="4.1" cy="9.7" r="1.8" fill="var(--blue)"/></svg><div class="sizelbl">32</div></div>
+      <div class="fav48"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="2.7" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="2.3"/><circle cx="5.54" cy="15.09" r="1.9"/><circle cx="6.13" cy="12.41" r="1.6"/><circle cx="7.4" cy="9.98" r="1.2"/></g><circle cx="4.1" cy="9.7" r="1.7" fill="var(--blue)"/></svg><div class="sizelbl">48</div></div>
+    </div>
+    <div class="tile l sizes">
+      <div class="fav16"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="4" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="3"/><circle cx="5.54" cy="15.09" r="2.5"/><circle cx="6.13" cy="12.41" r="2.1"/><circle cx="7.4" cy="9.98" r="1.7"/></g><circle cx="4.1" cy="9.7" r="2.2" fill="var(--blue)"/></svg><div class="sizelbl">16</div></div>
+      <div class="fav32"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="3.1" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="2.5"/><circle cx="5.54" cy="15.09" r="2.1"/><circle cx="6.13" cy="12.41" r="1.7"/><circle cx="7.4" cy="9.98" r="1.3"/></g><circle cx="4.1" cy="9.7" r="1.8" fill="var(--blue)"/></svg><div class="sizelbl">32</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- V2 · Heavy -->
+<div class="opt">
+  <div class="opt-head"><span class="opt-name">V2 · Heavy</span>
+    <span class="opt-meta">thicker ring + fatter dots — chunkier, strongest at 16px</span></div>
+  <div class="mock">
+    <div class="tile d"><div class="brand">
+      <div class="logo"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="4" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="3"/><circle cx="5.54" cy="15.09" r="2.6"/><circle cx="6.13" cy="12.41" r="2.2"/><circle cx="7.4" cy="9.98" r="1.8"/></g><circle cx="4.1" cy="9.7" r="2.2" fill="var(--blue)"/></svg></div>
+      <div><div class="brand-name">zerosearch</div><div class="brand-sub">autoresearch · Modal</div></div>
+    </div></div>
+    <div class="tile d sizes">
+      <div class="fav16"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="4.8" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="3.5"/><circle cx="5.54" cy="15.09" r="3"/><circle cx="6.13" cy="12.41" r="2.6"/><circle cx="7.4" cy="9.98" r="2.2"/></g><circle cx="4.1" cy="9.7" r="2.6" fill="var(--blue)"/></svg><div class="sizelbl">16</div></div>
+      <div class="fav32"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="4" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="3"/><circle cx="5.54" cy="15.09" r="2.6"/><circle cx="6.13" cy="12.41" r="2.2"/><circle cx="7.4" cy="9.98" r="1.8"/></g><circle cx="4.1" cy="9.7" r="2.2" fill="var(--blue)"/></svg><div class="sizelbl">32</div></div>
+      <div class="fav48"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="3.6" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="2.8"/><circle cx="5.54" cy="15.09" r="2.4"/><circle cx="6.13" cy="12.41" r="2"/><circle cx="7.4" cy="9.98" r="1.7"/></g><circle cx="4.1" cy="9.7" r="2" fill="var(--blue)"/></svg><div class="sizelbl">48</div></div>
+    </div>
+    <div class="tile l sizes">
+      <div class="fav16"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="4.8" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="3.5"/><circle cx="5.54" cy="15.09" r="3"/><circle cx="6.13" cy="12.41" r="2.6"/><circle cx="7.4" cy="9.98" r="2.2"/></g><circle cx="4.1" cy="9.7" r="2.6" fill="var(--blue)"/></svg><div class="sizelbl">16</div></div>
+      <div class="fav32"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="4" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="3"/><circle cx="5.54" cy="15.09" r="2.6"/><circle cx="6.13" cy="12.41" r="2.2"/><circle cx="7.4" cy="9.98" r="1.8"/></g><circle cx="4.1" cy="9.7" r="2.2" fill="var(--blue)"/></svg><div class="sizelbl">32</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- V3 · Cascade up -->
+<div class="opt">
+  <div class="opt-head"><span class="opt-name">V3 · Cascade up</span>
+    <span class="opt-meta">dots grow toward the top junction where the accent lands — reads "swarm climbing into place"</span></div>
+  <div class="mock">
+    <div class="tile d"><div class="brand">
+      <div class="logo"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="3.1" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="1.2"/><circle cx="5.54" cy="15.09" r="1.6"/><circle cx="6.13" cy="12.41" r="2"/><circle cx="7.4" cy="9.98" r="2.4"/></g><circle cx="8.2" cy="8.9" r="2.8" fill="var(--blue)"/></svg></div>
+      <div><div class="brand-name">zerosearch</div><div class="brand-sub">autoresearch · Modal</div></div>
+    </div></div>
+    <div class="tile d sizes">
+      <div class="fav16"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="4" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="1.6"/><circle cx="5.54" cy="15.09" r="2"/><circle cx="6.13" cy="12.41" r="2.5"/><circle cx="7.4" cy="9.98" r="2.9"/></g><circle cx="8.2" cy="8.9" r="3.4" fill="var(--blue)"/></svg><div class="sizelbl">16</div></div>
+      <div class="fav32"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="3.1" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="1.2"/><circle cx="5.54" cy="15.09" r="1.6"/><circle cx="6.13" cy="12.41" r="2"/><circle cx="7.4" cy="9.98" r="2.4"/></g><circle cx="8.2" cy="8.9" r="2.8" fill="var(--blue)"/></svg><div class="sizelbl">32</div></div>
+      <div class="fav48"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="2.7" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="1.1"/><circle cx="5.54" cy="15.09" r="1.5"/><circle cx="6.13" cy="12.41" r="1.9"/><circle cx="7.4" cy="9.98" r="2.3"/></g><circle cx="8.2" cy="8.9" r="2.6" fill="var(--blue)"/></svg><div class="sizelbl">48</div></div>
+    </div>
+    <div class="tile l sizes">
+      <div class="fav16"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="4" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="1.6"/><circle cx="5.54" cy="15.09" r="2"/><circle cx="6.13" cy="12.41" r="2.5"/><circle cx="7.4" cy="9.98" r="2.9"/></g><circle cx="8.2" cy="8.9" r="3.4" fill="var(--blue)"/></svg><div class="sizelbl">16</div></div>
+      <div class="fav32"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="3.1" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="1.2"/><circle cx="5.54" cy="15.09" r="1.6"/><circle cx="6.13" cy="12.41" r="2"/><circle cx="7.4" cy="9.98" r="2.4"/></g><circle cx="8.2" cy="8.9" r="2.8" fill="var(--blue)"/></svg><div class="sizelbl">32</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- V4 · Crown gap -->
+<div class="opt">
+  <div class="opt-head"><span class="opt-name">V4 · Crown gap</span>
+    <span class="opt-meta">gap moved to the top — particles descending into the ring, accent is the next to land</span></div>
+  <div class="mock">
+    <div class="tile d"><div class="brand">
+      <div class="logo"><svg viewBox="0 0 32 32"><path d="M12.41 6.13 A10.5 10.5 0 1 0 19.59 6.13" fill="none" stroke="var(--text)" stroke-width="3.1" stroke-linecap="round"/><g fill="var(--text)"><circle cx="13.3" cy="5.9" r="2.4"/><circle cx="18.7" cy="5.9" r="2.4"/></g><circle cx="16" cy="3.4" r="2.6" fill="var(--blue)"/></svg></div>
+      <div><div class="brand-name">zerosearch</div><div class="brand-sub">autoresearch · Modal</div></div>
+    </div></div>
+    <div class="tile d sizes">
+      <div class="fav16"><svg viewBox="0 0 32 32"><path d="M12.41 6.13 A10.5 10.5 0 1 0 19.59 6.13" fill="none" stroke="var(--text)" stroke-width="4" stroke-linecap="round"/><g fill="var(--text)"><circle cx="13.3" cy="5.9" r="2.9"/><circle cx="18.7" cy="5.9" r="2.9"/></g><circle cx="16" cy="3.2" r="3.2" fill="var(--blue)"/></svg><div class="sizelbl">16</div></div>
+      <div class="fav32"><svg viewBox="0 0 32 32"><path d="M12.41 6.13 A10.5 10.5 0 1 0 19.59 6.13" fill="none" stroke="var(--text)" stroke-width="3.1" stroke-linecap="round"/><g fill="var(--text)"><circle cx="13.3" cy="5.9" r="2.4"/><circle cx="18.7" cy="5.9" r="2.4"/></g><circle cx="16" cy="3.4" r="2.6" fill="var(--blue)"/></svg><div class="sizelbl">32</div></div>
+      <div class="fav48"><svg viewBox="0 0 32 32"><path d="M12.41 6.13 A10.5 10.5 0 1 0 19.59 6.13" fill="none" stroke="var(--text)" stroke-width="2.7" stroke-linecap="round"/><g fill="var(--text)"><circle cx="13.3" cy="5.9" r="2.2"/><circle cx="18.7" cy="5.9" r="2.2"/></g><circle cx="16" cy="3.4" r="2.4" fill="var(--blue)"/></svg><div class="sizelbl">48</div></div>
+    </div>
+    <div class="tile l sizes">
+      <div class="fav16"><svg viewBox="0 0 32 32"><path d="M12.41 6.13 A10.5 10.5 0 1 0 19.59 6.13" fill="none" stroke="var(--text)" stroke-width="4" stroke-linecap="round"/><g fill="var(--text)"><circle cx="13.3" cy="5.9" r="2.9"/><circle cx="18.7" cy="5.9" r="2.9"/></g><circle cx="16" cy="3.2" r="3.2" fill="var(--blue)"/></svg><div class="sizelbl">16</div></div>
+      <div class="fav32"><svg viewBox="0 0 32 32"><path d="M12.41 6.13 A10.5 10.5 0 1 0 19.59 6.13" fill="none" stroke="var(--text)" stroke-width="3.1" stroke-linecap="round"/><g fill="var(--text)"><circle cx="13.3" cy="5.9" r="2.4"/><circle cx="18.7" cy="5.9" r="2.4"/></g><circle cx="16" cy="3.4" r="2.6" fill="var(--blue)"/></svg><div class="sizelbl">32</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- V5 · Tight -->
+<div class="opt">
+  <div class="opt-head"><span class="opt-name">V5 · Tight</span>
+    <span class="opt-meta">smallest gap (315° ring), 2 bridging dots + accent inbound — most "nearly done", minimal</span></div>
+  <div class="mock">
+    <div class="tile d"><div class="brand">
+      <div class="logo"><svg viewBox="0 0 32 32"><path d="M7.4 9.98 A10.5 10.5 0 1 1 5.54 17.09" fill="none" stroke="var(--text)" stroke-width="3.2" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.54" cy="15.09" r="2.5"/><circle cx="6.13" cy="12.41" r="2.1"/></g><circle cx="4.1" cy="9.7" r="1.8" fill="var(--blue)"/></svg></div>
+      <div><div class="brand-name">zerosearch</div><div class="brand-sub">autoresearch · Modal</div></div>
+    </div></div>
+    <div class="tile d sizes">
+      <div class="fav16"><svg viewBox="0 0 32 32"><path d="M7.4 9.98 A10.5 10.5 0 1 1 5.54 17.09" fill="none" stroke="var(--text)" stroke-width="4.2" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.54" cy="15.09" r="3"/><circle cx="6.13" cy="12.41" r="2.5"/></g><circle cx="4.1" cy="9.7" r="2.2" fill="var(--blue)"/></svg><div class="sizelbl">16</div></div>
+      <div class="fav32"><svg viewBox="0 0 32 32"><path d="M7.4 9.98 A10.5 10.5 0 1 1 5.54 17.09" fill="none" stroke="var(--text)" stroke-width="3.2" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.54" cy="15.09" r="2.5"/><circle cx="6.13" cy="12.41" r="2.1"/></g><circle cx="4.1" cy="9.7" r="1.8" fill="var(--blue)"/></svg><div class="sizelbl">32</div></div>
+      <div class="fav48"><svg viewBox="0 0 32 32"><path d="M7.4 9.98 A10.5 10.5 0 1 1 5.54 17.09" fill="none" stroke="var(--text)" stroke-width="2.8" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.54" cy="15.09" r="2.3"/><circle cx="6.13" cy="12.41" r="1.9"/></g><circle cx="4.1" cy="9.7" r="1.7" fill="var(--blue)"/></svg><div class="sizelbl">48</div></div>
+    </div>
+    <div class="tile l sizes">
+      <div class="fav16"><svg viewBox="0 0 32 32"><path d="M7.4 9.98 A10.5 10.5 0 1 1 5.54 17.09" fill="none" stroke="var(--text)" stroke-width="4.2" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.54" cy="15.09" r="3"/><circle cx="6.13" cy="12.41" r="2.5"/></g><circle cx="4.1" cy="9.7" r="2.2" fill="var(--blue)"/></svg><div class="sizelbl">16</div></div>
+      <div class="fav32"><svg viewBox="0 0 32 32"><path d="M7.4 9.98 A10.5 10.5 0 1 1 5.54 17.09" fill="none" stroke="var(--text)" stroke-width="3.2" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.54" cy="15.09" r="2.5"/><circle cx="6.13" cy="12.41" r="2.1"/></g><circle cx="4.1" cy="9.7" r="1.8" fill="var(--blue)"/></svg><div class="sizelbl">32</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- V6 · Long tail -->
+<div class="opt">
+  <div class="opt-head"><span class="opt-name">V6 · Long tail</span>
+    <span class="opt-meta">bridging dots + a 3-dot trail escaping off-ring — most motion, most "in flight"</span></div>
+  <div class="mock">
+    <div class="tile d"><div class="brand">
+      <div class="logo"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="3.1" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="2.4"/><circle cx="5.54" cy="15.09" r="2"/><circle cx="7.4" cy="9.98" r="1.4"/><circle cx="4.1" cy="9.7" r="1.1"/><circle cx="2" cy="7" r="0.8"/><circle cx="5.9" cy="6" r="0.7"/></g><circle cx="6.13" cy="12.41" r="2.6" fill="var(--blue)"/></svg></div>
+      <div><div class="brand-name">zerosearch</div><div class="brand-sub">autoresearch · Modal</div></div>
+    </div></div>
+    <div class="tile d sizes">
+      <div class="fav16"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="4" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="2.9"/><circle cx="5.54" cy="15.09" r="2.4"/><circle cx="7.4" cy="9.98" r="1.8"/><circle cx="4.1" cy="9.7" r="1.4"/></g><circle cx="6.13" cy="12.41" r="3.1" fill="var(--blue)"/></svg><div class="sizelbl">16</div></div>
+      <div class="fav32"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="3.1" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="2.4"/><circle cx="5.54" cy="15.09" r="2"/><circle cx="7.4" cy="9.98" r="1.4"/><circle cx="4.1" cy="9.7" r="1.1"/><circle cx="2" cy="7" r="0.8"/><circle cx="5.9" cy="6" r="0.7"/></g><circle cx="6.13" cy="12.41" r="2.6" fill="var(--blue)"/></svg><div class="sizelbl">32</div></div>
+      <div class="fav48"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="2.7" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="2.2"/><circle cx="5.54" cy="15.09" r="1.9"/><circle cx="7.4" cy="9.98" r="1.3"/><circle cx="4.1" cy="9.7" r="1"/><circle cx="2" cy="7" r="0.75"/><circle cx="5.9" cy="6" r="0.65"/></g><circle cx="6.13" cy="12.41" r="2.4" fill="var(--blue)"/></svg><div class="sizelbl">48</div></div>
+    </div>
+    <div class="tile l sizes">
+      <div class="fav16"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="4" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="2.9"/><circle cx="5.54" cy="15.09" r="2.4"/><circle cx="7.4" cy="9.98" r="1.8"/><circle cx="4.1" cy="9.7" r="1.4"/></g><circle cx="6.13" cy="12.41" r="3.1" fill="var(--blue)"/></svg><div class="sizelbl">16</div></div>
+      <div class="fav32"><svg viewBox="0 0 32 32"><path d="M9.25 7.96 A10.5 10.5 0 1 1 6.13 19.59" fill="none" stroke="var(--text)" stroke-width="3.1" stroke-linecap="round"/><g fill="var(--text)"><circle cx="5.66" cy="17.82" r="2.4"/><circle cx="5.54" cy="15.09" r="2"/><circle cx="7.4" cy="9.98" r="1.4"/><circle cx="4.1" cy="9.7" r="1.1"/><circle cx="2" cy="7" r="0.8"/><circle cx="5.9" cy="6" r="0.7"/></g><circle cx="6.13" cy="12.41" r="2.6" fill="var(--blue)"/></svg><div class="sizelbl">32</div></div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

@@ -625,6 +625,59 @@ def test_driver_queueing():
     return "driver: a prompt while processing is queued as followUp, idle steer becomes a prompt"
 
 
+def test_review_input_builder():
+    import reviewer
+
+    hub = StubHub({
+        "finding": [event("finding", SUB_ID, {"title": "old idea"}, t="2026-01-01T00:00:00Z"),
+                    event("finding", SUB_ID, {"title": "GPS prior helps"}, t="2026-01-01T00:00:01Z")],
+        "report": [event("report", SUB_ID, {"text": "registered 40%"}, t="2026-01-01T00:00:02Z")],
+    })
+    lines = reviewer.collect_findings(hub, LAUNCH)
+    assert len(lines) == 3, lines
+    assert "old idea" in lines[0] and "GPS prior helps" in lines[1], lines  # newest last
+    assert "registered 40%" in lines[2], lines
+    capped = reviewer.collect_findings(hub, LAUNCH, max_chars=len(lines[2]) + 1)
+    assert capped == [lines[2]], capped  # the newest are kept
+    text = reviewer.build_review_input(
+        LAUNCH, "notes body", lines, [{"id": SUB_ID, "title": "Contrarian"}])
+    assert "notes body" in text and "Contrarian" in text and "registered 40%" in text, text
+    long_text = reviewer.build_review_input(LAUNCH, "n" * 1000, ["x" * 5000] * 10, [],
+                                            max_chars=2000)
+    assert len(long_text) <= 2000 and "truncated" in long_text, len(long_text)
+    trend = reviewer.metric_trend(
+        "(1) converged on VGGT\n(2) registered fraction 0.42 -> 0.48 in 40 min\n"
+        "(3) shared bottleneck: matching")
+    assert "0.42 -> 0.48" in trend, trend
+    assert reviewer.metric_trend("no numbers") == "n/a"
+    return "reviewer input: findings newest-last and capped, notes+agents included, trend extracted"
+
+
+def test_portfolio_footer():
+    orch = make_orchestrator({})
+    orch.agents[SUB2_ID] = FakeAgent(SUB2_ID)
+    orch.agents[SUB_ID].direction = {"id": "a", "title": "VGGT windows", "brief": ""}
+    orch.agents[SUB2_ID].direction = {"id": "b", "title": "VGGT windows", "brief": ""}
+    orch._last_review_trend = "registered 0.42 -> 0.48"
+    footer = orch._status_footer()
+    assert "Portfolio:" in footer, footer
+    assert "VGGT windows x2" in footer, footer
+    assert "best metric trend: registered 0.42 -> 0.48" in footer, footer
+    return "footer: portfolio family counts + last review trend"
+
+
+def test_reviewer_live():
+    import os
+
+    import reviewer
+
+    if os.environ.get("ZS_REVIEW_LIVE") != "1" or not os.environ.get("MODAL_PROXY_TOKEN_ID"):
+        return "skip live Kimi reviewer call (ZS_REVIEW_LIVE=1 + proxy token to run)"
+    reply = reviewer.call_reviewer("(no artifacts)")
+    assert reply, "live reviewer call returned nothing"
+    return "live Kimi reviewer call ok"
+
+
 def main():
     checks = (test_forward_reports, test_report_aborts_then_pauses,
               test_turn_settle_forwards_and_pauses, test_continue_and_stop,
@@ -633,7 +686,8 @@ def main():
               test_resume_dedupe, test_dedupe_snapshot, test_no_budget_kill,
               test_resume_live_launch_shape, test_deprecated_mode_flag_still_parses,
               test_snapshot_volume_fallback, test_adopt_tolerates_incomplete_snapshot,
-              test_continue_relaunches_dead_pi, test_driver_queueing)
+              test_continue_relaunches_dead_pi, test_driver_queueing,
+              test_review_input_builder, test_portfolio_footer, test_reviewer_live)
     for check in checks:
         print("ok:", check())
     print("all director tests passed")
