@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">
+  <defs>
+    <linearGradient id="sky2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#241d33"/><stop offset="1" stop-color="#4a3a5e"/>
+    </linearGradient>
+  </defs>
+  <rect width="320" height="105" fill="url(#sky2)"/>
+  <polygon points="0,180 110,105 210,105 320,180" fill="#23262e"/>
+  <polygon points="0,105 90,105 85,60 0,70" fill="#3d3454"/>
+  <polygon points="90,105 150,105 148,48 88,58" fill="#4a3f66"/>
+  <polygon points="215,105 290,105 288,55 218,50" fill="#413857"/>
+  <polygon points="290,105 320,105 320,66 290,60" fill="#362e4a"/>
+  <g fill="#ffd98a" opacity=".8">
+    <rect x="20" y="82" width="10" height="8"/><rect x="44" y="80" width="10" height="8"/>
+    <rect x="102" y="66" width="9" height="8"/><rect x="124" y="70" width="9" height="8"/>
+    <rect x="230" y="66" width="9" height="8"/><rect x="252" y="72" width="9" height="8"/>
+    <rect x="300" y="76" width="10" height="8"/>
+  </g>
+  <g opacity=".55" fill="#9fb4d8">
+    <circle cx="40" cy="150" r="2.5"/><circle cx="90" cy="140" r="2"/><circle cx="150" cy="135" r="2"/>
+    <circle cx="210" cy="138" r="2"/><circle cx="270" cy="148" r="2.5"/>
+  </g>
+  <polygon points="0,105 320,105 320,112 0,116" fill="#15171d"/>
+</svg>

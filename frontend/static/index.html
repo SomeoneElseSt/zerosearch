@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zerosearch</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23111'/><path d='M9 11h14L9 21h14' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<meta name="color-scheme" content="light dark">
+<script>
+  try {
+    const saved = localStorage.getItem("zerosearch-theme");
+    if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
+  } catch {}
+</script>
+<link rel="stylesheet" href="style.css?v=21">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">
+    <div class="logo"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="var(--strong-fill)"/><path d="M9 11h14L9 21h14" stroke="var(--strong-ink)" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div><div class="brand-name">zerosearch</div><div class="brand-sub">autoresearch · Modal</div></div>
+  </div>
+  <div class="nav-label">Run</div>
+  <nav id="nav"></nav>
+  <button type="button" class="attention-shortcut" id="attention-shortcut" aria-controls="attention-banner" aria-expanded="false" hidden>
+    Attention <span class="attention-count" id="attention-count"></span>
+  </button>
+  <div class="sidebar-foot">
+    <div class="run-state"><span class="dot" id="mode-dot"></span><span id="mode-label">connecting…</span></div>
+    <div class="muted small" id="updated">—</div>
+    <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z"/></svg>
+      Dark mode
+    </button>
+  </div>
+</aside>
+<main class="content">
+  <header class="topbar">
+    <div class="crumbs" id="crumbs"></div>
+    <details class="attention-banner" id="attention-banner" hidden>
+      <summary></summary>
+      <ul class="attention-list" aria-label="Recent attention alerts"></ul>
+    </details>
+    <div class="top-right">
+      <span class="pill" id="deadline"></span>
+    </div>
+  </header>
+  <section id="page"><p class="muted" role="status">Connecting to the run…</p></section>
+</main>
+<div class="drawer" id="drawer"></div>
+<script src="vendor/d3-graph.min.js?v=21"></script>
+<script src="app.js?v=22"></script>
+</body>
+</html>

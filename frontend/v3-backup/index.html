@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>zerosearch — live evolution</title>
+<link rel="stylesheet" href="fonts/fonts.css?v=6"/>
+<link rel="stylesheet" href="style.css?v=6"/>
+</head>
+<body>
+
+<header class="masthead">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <h1>zerosearch</h1>
+    <span class="brand-sub">San Francisco → Gaussian Splat · autonomous research</span>
+  </div>
+  <div class="mast-right">
+    <span id="live-pill" class="pill"><i class="dot"></i><span id="live-text">connecting</span></span>
+    <span id="clock" class="clock"></span>
+  </div>
+  <div id="replay-bar" hidden><i></i></div>
+</header>
+
+<section class="counters" id="counters">
+  <div class="counter"><span class="c-label">agents alive</span><span class="c-num" id="c-agents">–</span></div>
+  <div class="counter"><span class="c-label">GPUs in use</span><span class="c-num" id="c-gpus">–<em>/8</em></span></div>
+  <div class="counter"><span class="c-label">spent</span><span class="c-num" id="c-spend">–</span></div>
+  <div class="counter"><span class="c-label">experiments</span><span class="c-num" id="c-exps">–</span></div>
+  <div class="counter"><span class="c-label">verifier passes</span><span class="c-num" id="c-pass">–</span></div>
+</section>
+
+<main>
+  <section id="hero">
+    <div class="hero-head">
+      <div class="hero-title">
+        <div class="eyebrow">the population · generation by generation</div>
+        <h2>Ideas branch. The good ones grow.</h2>
+      </div>
+      <div class="best-card">
+        <div class="eyebrow">best result so far</div>
+        <div class="best-title" id="best-title">waiting for the first verdict</div>
+        <div class="best-sub" id="best-sub">nothing has passed the verifier yet</div>
+      </div>
+    </div>
+    <div id="graph-wrap">
+      <svg id="graph" role="img" aria-label="agent lineage graph"></svg>
+      <div class="legend" id="legend"></div>
+      <div class="graph-hint" id="graph-hint">click a node for its idea, skills and verdicts · scroll to zoom · drag to pan</div>
+    </div>
+  </section>
+
+  <section id="chart-sec">
+    <div class="chart-head">
+      <div class="chart-title">
+        <div class="eyebrow">the lead, over time</div>
+        <h2>How many ideas the best one has beaten</h2>
+      </div>
+      <div class="chart-note" id="chart-note"></div>
+    </div>
+    <canvas id="chart"></canvas>
+  </section>
+</main>
+
+<footer>
+  <span id="foot-src">zerosearch · modal</span>
+  <span id="foot-keys">?demo · ?demo&amp;speed=30 · ?fixture</span>
+</footer>
+
+<div id="scrim" hidden></div>
+<aside id="panel" aria-hidden="true"><div id="panel-body"></div></aside>
+<div id="tooltip" hidden></div>
+
+<script src="app.js?v=6"></script>
+</body>
+</html>

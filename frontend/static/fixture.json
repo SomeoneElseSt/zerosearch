@@ -1,0 +1,3259 @@
+{
+ "events": [
+  {
+   "t": "2026-12-06T05:30:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "agent_spawned",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "island": 0,
+    "skills": [
+     "lit-review"
+    ],
+    "mode": "seed",
+    "parents": [],
+    "gen": 0,
+    "reason": "initial population"
+   }
+  },
+  {
+   "t": "2026-12-06T05:30:18Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "agent_spawned",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "island": 0,
+    "skills": [
+     "orthogonal-ideas"
+    ],
+    "mode": "seed",
+    "parents": [],
+    "gen": 0,
+    "reason": "initial population"
+   }
+  },
+  {
+   "t": "2026-12-06T05:30:36Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "idea",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "title": "VGGT feed-forward poses",
+    "text": "Run VGGT once per tile shard for global camera init, skip the iterative mapper entirely. If the pointmaps are good enough, BA only needs to polish."
+   }
+  },
+  {
+   "t": "2026-12-06T05:30:42Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "agent_spawned",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "island": 1,
+    "skills": [
+     "scale-test"
+    ],
+    "mode": "seed",
+    "parents": [],
+    "gen": 0,
+    "reason": "initial population"
+   }
+  },
+  {
+   "t": "2026-12-06T05:30:54Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "idea",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "title": "GPS-bracketed expansion",
+    "text": "Seed registration at intersections, then always register the nearest high-inlier image inside 10/20/50 m brackets. Let GPS choose what to register next, not just scale."
+   }
+  },
+  {
+   "t": "2026-12-06T05:31:18Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "idea",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "title": "MASt3R dense matching",
+    "text": "Replace SIFT pairs with MASt3R dense matching heads and build the pose graph directly, skipping two-view BA."
+   }
+  },
+  {
+   "t": "2026-12-06T05:33:48Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "gpu_decision",
+   "gpu_type": "L4",
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "requested": "L4",
+    "granted": "L4",
+    "reason": "proxy tile, small experiment"
+   }
+  },
+  {
+   "t": "2026-12-06T05:34:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e1",
+    "tiles": [
+     "tile-0142"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T05:35:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e1",
+    "tiles": [
+     "tile-0207"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T05:35:48Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "gpu_decision",
+   "gpu_type": "L40S",
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "requested": "L40S",
+    "granted": "L40S",
+    "reason": "mid-size: 512 images"
+   }
+  },
+  {
+   "t": "2026-12-06T05:36:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e1",
+    "tiles": [
+     "tile-0311"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T05:37:12Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0395,
+   "payload": {
+    "exp_id": "a0-e1",
+    "tiles": [
+     "tile-0142"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T05:38:12Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e1",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T05:38:30Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0432,
+   "payload": {
+    "exp_id": "a1-e1",
+    "tiles": [
+     "tile-0207"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0207"
+   }
+  },
+  {
+   "t": "2026-12-06T05:39:30Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e1",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T05:40:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e1",
+    "pass": true,
+    "beats_champion": true,
+    "rating": 1524
+   }
+  },
+  {
+   "t": "2026-12-06T05:40:36Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "promoted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e1",
+    "rating": 1524,
+    "level": "tile",
+    "caption": "first idea to pass the verifier"
+   }
+  },
+  {
+   "t": "2026-12-06T05:41:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.1658,
+   "payload": {
+    "exp_id": "a2-e1",
+    "tiles": [
+     "tile-0311"
+    ],
+    "status": "ok",
+    "note": "L40S run on tile-0311"
+   }
+  },
+  {
+   "t": "2026-12-06T05:41:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e1",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1508
+   }
+  },
+  {
+   "t": "2026-12-06T05:42:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e2",
+    "tiles": [
+     "tile-0143"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T05:42:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e1",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T05:43:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e2",
+    "tiles": [
+     "tile-0207"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T05:45:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e2",
+    "tiles": [
+     "tile-0311"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T05:45:48Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0469,
+   "payload": {
+    "exp_id": "a0-e2",
+    "tiles": [
+     "tile-0143"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0143"
+   }
+  },
+  {
+   "t": "2026-12-06T05:46:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "finding",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "text": "every-4th dashcam frame keeps connectivity, cuts pairs 60%"
+   }
+  },
+  {
+   "t": "2026-12-06T05:46:48Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e2",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T05:47:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a1-e2",
+    "tiles": [
+     "tile-0207"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0207"
+   }
+  },
+  {
+   "t": "2026-12-06T05:48:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e1",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1512
+   }
+  },
+  {
+   "t": "2026-12-06T05:48:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e2",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T05:50:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.1658,
+   "payload": {
+    "exp_id": "a2-e2",
+    "tiles": [
+     "tile-0311"
+    ],
+    "status": "failed",
+    "note": "degenerate: all cameras collinear"
+   }
+  },
+  {
+   "t": "2026-12-06T05:51:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e2",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1531
+   }
+  },
+  {
+   "t": "2026-12-06T05:51:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e2",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T05:51:00Z",
+   "agent_id": "spend-watcher",
+   "parent_id": null,
+   "kind": "attention",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "source": "spend-watcher",
+    "severity": "warn",
+    "message": "Research budget reached 80%.",
+    "fix": "Review planned GPU runs before starting new experiments."
+   }
+  },
+  {
+   "t": "2026-12-06T05:51:48Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "gpu_decision",
+   "gpu_type": "L40S",
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "requested": "A100-80GB",
+    "granted": "L40S",
+    "reason": "no passing verdict yet - downgraded"
+   }
+  },
+  {
+   "t": "2026-12-06T05:52:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e3",
+    "tiles": [
+     "tile-0143"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T05:54:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e2",
+    "pass": false,
+    "beats_champion": false,
+    "rating": 1476
+   }
+  },
+  {
+   "t": "2026-12-06T05:55:00Z",
+   "agent_id": "a3",
+   "parent_id": "a0",
+   "kind": "agent_spawned",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "island": 0,
+    "skills": [
+     "lit-review",
+     "retrospective"
+    ],
+    "mode": "child",
+    "parents": [
+     "a0"
+    ],
+    "gen": 1,
+    "reason": "exploit parent lineage"
+   }
+  },
+  {
+   "t": "2026-12-06T05:55:36Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "idea",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "title": "VGGT init + overlap-window BA",
+    "text": "Keep a0's VGGT init but bundle-adjust only inside 40-image sliding windows over the overlap graph. Cheaper than global BA, and junctions anchor windows together."
+   }
+  },
+  {
+   "t": "2026-12-06T05:56:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e3",
+    "tiles": [
+     "tile-0208"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T05:57:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.1658,
+   "payload": {
+    "exp_id": "a0-e3",
+    "tiles": [
+     "tile-0143"
+    ],
+    "status": "ok",
+    "note": "L40S run on tile-0143"
+   }
+  },
+  {
+   "t": "2026-12-06T05:57:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e1",
+    "tiles": [
+     "tile-0143"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T05:57:48Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "gpu_decision",
+   "gpu_type": "A100-80GB",
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "requested": "A100-80GB",
+    "granted": "A100-80GB",
+    "reason": "prior passing verdict, scale test"
+   }
+  },
+  {
+   "t": "2026-12-06T05:58:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "A100-80GB",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e3",
+    "tiles": [
+     "tile-0312"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T05:58:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e3",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T05:59:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "nudge",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "reason": "no output for 5 min",
+    "from_": "watchdog"
+   }
+  },
+  {
+   "t": "2026-12-06T06:01:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a3-e1",
+    "tiles": [
+     "tile-0143"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0143"
+   }
+  },
+  {
+   "t": "2026-12-06T06:01:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "skill_injected",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "skill": "contrarian",
+    "reason": "lineage plateau - try the opposite"
+   }
+  },
+  {
+   "t": "2026-12-06T06:01:30Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.1824,
+   "payload": {
+    "exp_id": "a1-e3",
+    "tiles": [
+     "tile-0208"
+    ],
+    "status": "ok",
+    "note": "L40S run on tile-0208"
+   }
+  },
+  {
+   "t": "2026-12-06T06:02:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e1",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T06:02:30Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e3",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T06:03:00Z",
+   "agent_id": "a4",
+   "parent_id": "a1",
+   "kind": "agent_spawned",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "island": 0,
+    "skills": [
+     "orthogonal-ideas"
+    ],
+    "mode": "child",
+    "parents": [
+     "a1"
+    ],
+    "gen": 1,
+    "reason": "exploit parent lineage"
+   }
+  },
+  {
+   "t": "2026-12-06T06:03:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e3",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1544
+   }
+  },
+  {
+   "t": "2026-12-06T06:03:36Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "idea",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "title": "Bracket order + dashcam subsampling",
+    "text": "Every 4th dashcam frame keeps the graph connected while cutting pairs ~60%; then run a1's bracket scheduler on the reduced graph."
+   }
+  },
+  {
+   "t": "2026-12-06T06:04:30Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "A100-80GB",
+   "gpu_count": 1,
+   "cost_usd": 0.2914,
+   "payload": {
+    "exp_id": "a2-e3",
+    "tiles": [
+     "tile-0312"
+    ],
+    "status": "ok",
+    "note": "A100-80GB run on tile-0312"
+   }
+  },
+  {
+   "t": "2026-12-06T06:05:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e2",
+    "tiles": [
+     "tile-0144"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:05:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a4-e1",
+    "tiles": [
+     "tile-0207"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:05:30Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e3",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T06:08:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e3",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1551
+   }
+  },
+  {
+   "t": "2026-12-06T06:09:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a3-e2",
+    "tiles": [
+     "tile-0144"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0144"
+   }
+  },
+  {
+   "t": "2026-12-06T06:09:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a4-e1",
+    "tiles": [
+     "tile-0207"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0207"
+   }
+  },
+  {
+   "t": "2026-12-06T06:10:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e4",
+    "tiles": [
+     "tile-0144"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:10:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e2",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1547
+   }
+  },
+  {
+   "t": "2026-12-06T06:10:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e2",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T06:11:00Z",
+   "agent_id": "a5",
+   "parent_id": "a0",
+   "kind": "agent_spawned",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "island": 1,
+    "skills": [
+     "scale-test"
+    ],
+    "mode": "crossover",
+    "parents": [
+     "a0",
+     "a2"
+    ],
+    "gen": 1,
+    "reason": "crossover of a0 x a2"
+   }
+  },
+  {
+   "t": "2026-12-06T06:11:36Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "idea",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "title": "MASt3R features in GPS brackets",
+    "text": "Crossover of a0 and a2: a2's dense matcher produces the pairs, a0's forward pass initialises, and brackets order the registration."
+   }
+  },
+  {
+   "t": "2026-12-06T06:12:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e3",
+    "pass": false,
+    "beats_champion": false,
+    "rating": 1461
+   }
+  },
+  {
+   "t": "2026-12-06T06:13:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a5-e1",
+    "tiles": [
+     "tile-0311"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:14:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a0-e4",
+    "tiles": [
+     "tile-0144"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0144"
+   }
+  },
+  {
+   "t": "2026-12-06T06:14:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e3",
+    "tiles": [
+     "tile-0144"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:15:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e4",
+    "tiles": [
+     "tile-0209"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:15:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e4",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T06:16:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a4-e2",
+    "tiles": [
+     "tile-0208"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:17:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "finding",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "text": "junction merge removes the 'parallel streets' failure entirely"
+   }
+  },
+  {
+   "t": "2026-12-06T06:18:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e4",
+    "tiles": [
+     "tile-0312"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:18:30Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.1824,
+   "payload": {
+    "exp_id": "a5-e1",
+    "tiles": [
+     "tile-0311"
+    ],
+    "status": "ok",
+    "note": "L40S run on tile-0311"
+   }
+  },
+  {
+   "t": "2026-12-06T06:19:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a1-e4",
+    "tiles": [
+     "tile-0209"
+    ],
+    "status": "failed",
+    "note": "degenerate: all cameras collinear"
+   }
+  },
+  {
+   "t": "2026-12-06T06:19:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "nudge",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "reason": "stall in BA loop",
+    "from_": "watchdog"
+   }
+  },
+  {
+   "t": "2026-12-06T06:19:30Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.1824,
+   "payload": {
+    "exp_id": "a3-e3",
+    "tiles": [
+     "tile-0144"
+    ],
+    "status": "ok",
+    "note": "L40S run on tile-0144"
+   }
+  },
+  {
+   "t": "2026-12-06T06:19:30Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a5-e1",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T06:20:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a4-e2",
+    "tiles": [
+     "tile-0208"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0208"
+   }
+  },
+  {
+   "t": "2026-12-06T06:20:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e1",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1549
+   }
+  },
+  {
+   "t": "2026-12-06T06:20:30Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e3",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T06:21:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a4-e2",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T06:22:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a2-e4",
+    "tiles": [
+     "tile-0312"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0312"
+   }
+  },
+  {
+   "t": "2026-12-06T06:22:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e2",
+    "pass": false,
+    "beats_champion": false,
+    "rating": 1502
+   }
+  },
+  {
+   "t": "2026-12-06T06:24:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a4-e2",
+    "pass": false,
+    "beats_champion": false,
+    "rating": 1489
+   }
+  },
+  {
+   "t": "2026-12-06T06:25:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e5",
+    "tiles": [
+     "tile-0145"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:26:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a5-e2",
+    "tiles": [
+     "tile-0312"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:27:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a5-e1",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1538
+   }
+  },
+  {
+   "t": "2026-12-06T06:28:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e4",
+    "tiles": [
+     "tile-0145"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:29:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a4-e3",
+    "tiles": [
+     "tile-0209"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:30:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a5-e2",
+    "tiles": [
+     "tile-0312"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0312"
+   }
+  },
+  {
+   "t": "2026-12-06T06:30:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e5",
+    "tiles": [
+     "tile-0210"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:31:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.199,
+   "payload": {
+    "exp_id": "a0-e5",
+    "tiles": [
+     "tile-0145"
+    ],
+    "status": "ok",
+    "note": "L40S run on tile-0145"
+   }
+  },
+  {
+   "t": "2026-12-06T06:31:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e3",
+    "pass": true,
+    "beats_champion": true,
+    "rating": 1602
+   }
+  },
+  {
+   "t": "2026-12-06T06:31:36Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "promoted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e3",
+    "rating": 1602,
+    "level": "tile",
+    "caption": "overlap-window BA takes the lead"
+   }
+  },
+  {
+   "t": "2026-12-06T06:32:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a3-e4",
+    "tiles": [
+     "tile-0145"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0145"
+   }
+  },
+  {
+   "t": "2026-12-06T06:33:00Z",
+   "agent_id": "a6",
+   "parent_id": "a3",
+   "kind": "agent_spawned",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "island": 0,
+    "skills": [
+     "retrospective"
+    ],
+    "mode": "child",
+    "parents": [
+     "a3"
+    ],
+    "gen": 2,
+    "reason": "exploit parent lineage"
+   }
+  },
+  {
+   "t": "2026-12-06T06:33:30Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "finding",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "text": "per-street mappers connect at intersections in 8/10 cases"
+   }
+  },
+  {
+   "t": "2026-12-06T06:33:36Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "idea",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "title": "Junction merge of street mappers",
+    "text": "One mini-mapper per street, merged at intersections by shared-image anchoring. Directly attacks the 'parallel streets never connect' failure."
+   }
+  },
+  {
+   "t": "2026-12-06T06:34:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.1658,
+   "payload": {
+    "exp_id": "a4-e3",
+    "tiles": [
+     "tile-0209"
+    ],
+    "status": "ok",
+    "note": "L40S run on tile-0209"
+   }
+  },
+  {
+   "t": "2026-12-06T06:34:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a1-e5",
+    "tiles": [
+     "tile-0210"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0210"
+   }
+  },
+  {
+   "t": "2026-12-06T06:34:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e4",
+    "pass": false,
+    "beats_champion": false,
+    "rating": 1519
+   }
+  },
+  {
+   "t": "2026-12-06T06:35:00Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a6-e1",
+    "tiles": [
+     "tile-0145"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:36:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e5",
+    "tiles": [
+     "tile-0313"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:38:00Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "skill_injected",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "skill": "scale-test",
+    "reason": "promote winner to neighbourhood"
+   }
+  },
+  {
+   "t": "2026-12-06T06:39:00Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a6-e1",
+    "tiles": [
+     "tile-0145"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0145"
+   }
+  },
+  {
+   "t": "2026-12-06T06:39:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a5-e3",
+    "tiles": [
+     "tile-0313"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:40:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a2-e5",
+    "tiles": [
+     "tile-0313"
+    ],
+    "status": "failed",
+    "note": "degenerate: all cameras collinear"
+   }
+  },
+  {
+   "t": "2026-12-06T06:40:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a5-e3",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1587
+   }
+  },
+  {
+   "t": "2026-12-06T06:41:00Z",
+   "agent_id": "a7",
+   "parent_id": "a1",
+   "kind": "agent_spawned",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "island": 0,
+    "skills": [
+     "contrarian"
+    ],
+    "mode": "crossover",
+    "parents": [
+     "a1",
+     "a3"
+    ],
+    "gen": 2,
+    "reason": "crossover of a1 x a3"
+   }
+  },
+  {
+   "t": "2026-12-06T06:41:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e5",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T06:41:36Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "idea",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "title": "Bracket scheduler x overlap BA",
+    "text": "Crossover of a1 and a3: bracket order picks the next image, overlap-window BA polishes it, junctions re-seed when the bracket closes."
+   }
+  },
+  {
+   "t": "2026-12-06T06:41:48Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "gpu_decision",
+   "gpu_type": "A100-80GB",
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "requested": "A100-80GB",
+    "granted": "A100-80GB",
+    "reason": "scale test of a passing run"
+   }
+  },
+  {
+   "t": "2026-12-06T06:42:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "A100-80GB",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e5",
+    "tiles": [
+     "tile-0146"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:43:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a5-e3",
+    "tiles": [
+     "tile-0313"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0313"
+   }
+  },
+  {
+   "t": "2026-12-06T06:43:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a7-e1",
+    "tiles": [
+     "tile-0146"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:44:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a4-e4",
+    "tiles": [
+     "tile-0210"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:44:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a5-e3",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T06:45:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e6",
+    "tiles": [
+     "tile-0146"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:46:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e5",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1618
+   }
+  },
+  {
+   "t": "2026-12-06T06:46:00Z",
+   "agent_id": "subq",
+   "parent_id": null,
+   "kind": "attention",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "source": "subq",
+    "severity": "critical",
+    "message": "SubQ credits are exhausted.",
+    "fix": "Top up SubQ credits or switch the affected agents to Modal Model API."
+   }
+  },
+  {
+   "t": "2026-12-06T06:47:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a7-e1",
+    "tiles": [
+     "tile-0146"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0146"
+   }
+  },
+  {
+   "t": "2026-12-06T06:48:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "A100-80GB",
+   "gpu_count": 1,
+   "cost_usd": 0.269,
+   "payload": {
+    "exp_id": "a3-e5",
+    "tiles": [
+     "tile-0146"
+    ],
+    "status": "ok",
+    "note": "A100-80GB run on tile-0146"
+   }
+  },
+  {
+   "t": "2026-12-06T06:48:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a4-e4",
+    "tiles": [
+     "tile-0210"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0210"
+   }
+  },
+  {
+   "t": "2026-12-06T06:48:00Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a6-e2",
+    "tiles": [
+     "tile-0146"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:49:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a0-e6",
+    "tiles": [
+     "tile-0146"
+    ],
+    "status": "failed",
+    "note": "degenerate: all cameras collinear"
+   }
+  },
+  {
+   "t": "2026-12-06T06:49:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e5",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T06:49:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a4-e4",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T06:50:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a4-e4",
+    "pass": false,
+    "beats_champion": false,
+    "rating": 1504
+   }
+  },
+  {
+   "t": "2026-12-06T06:51:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "finding",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "text": "bracket order + overlap BA: 91% registered on tile-0146"
+   }
+  },
+  {
+   "t": "2026-12-06T06:52:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e6",
+    "tiles": [
+     "tile-0211"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:53:30Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.1824,
+   "payload": {
+    "exp_id": "a6-e2",
+    "tiles": [
+     "tile-0146"
+    ],
+    "status": "ok",
+    "note": "L40S run on tile-0146"
+   }
+  },
+  {
+   "t": "2026-12-06T06:54:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a7-e2",
+    "tiles": [
+     "tile-0147"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:55:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "nudge",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "reason": "repeating the same tile",
+    "from_": "watchdog"
+   }
+  },
+  {
+   "t": "2026-12-06T06:56:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a5-e4",
+    "tiles": [
+     "tile-0314"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:56:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a5-e4",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1594
+   }
+  },
+  {
+   "t": "2026-12-06T06:57:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.1658,
+   "payload": {
+    "exp_id": "a1-e6",
+    "tiles": [
+     "tile-0211"
+    ],
+    "status": "ok",
+    "note": "L40S run on tile-0211"
+   }
+  },
+  {
+   "t": "2026-12-06T06:58:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a7-e2",
+    "tiles": [
+     "tile-0147"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0147"
+   }
+  },
+  {
+   "t": "2026-12-06T06:58:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e6",
+    "tiles": [
+     "tile-0313"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T06:58:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a7-e2",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1609
+   }
+  },
+  {
+   "t": "2026-12-06T06:59:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a7-e2",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T07:00:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a5-e4",
+    "tiles": [
+     "tile-0314"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0314"
+   }
+  },
+  {
+   "t": "2026-12-06T07:00:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e6",
+    "tiles": [
+     "tile-0147"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:00:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "skill_injected",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "skill": "retrospective",
+    "reason": "repeated degenerate mappers"
+   }
+  },
+  {
+   "t": "2026-12-06T07:01:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a5-e4",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T07:01:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a5-e4",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T07:02:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a2-e6",
+    "tiles": [
+     "tile-0313"
+    ],
+    "status": "failed",
+    "note": "degenerate: all cameras collinear"
+   }
+  },
+  {
+   "t": "2026-12-06T07:02:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a4-e5",
+    "tiles": [
+     "tile-0211"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:02:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e5",
+    "pass": false,
+    "beats_champion": false,
+    "rating": 1470
+   }
+  },
+  {
+   "t": "2026-12-06T07:04:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a3-e6",
+    "tiles": [
+     "tile-0147"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0147"
+   }
+  },
+  {
+   "t": "2026-12-06T07:04:00Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a6-e3",
+    "tiles": [
+     "tile-0147"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:05:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "A100-80GB",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e7",
+    "tiles": [
+     "tile-0147"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:06:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a4-e5",
+    "tiles": [
+     "tile-0211"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0211"
+   }
+  },
+  {
+   "t": "2026-12-06T07:07:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a7-e3",
+    "tiles": [
+     "tile-0148"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:07:00Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a6-e3",
+    "pass": true,
+    "beats_champion": true,
+    "rating": 1668
+   }
+  },
+  {
+   "t": "2026-12-06T07:07:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a4-e5",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T07:07:36Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "promoted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a6-e3",
+    "rating": 1668,
+    "level": "neighbourhood",
+    "caption": "junction merge wins on 3 tiles"
+   }
+  },
+  {
+   "t": "2026-12-06T07:08:00Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a6-e3",
+    "tiles": [
+     "tile-0147"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0147"
+   }
+  },
+  {
+   "t": "2026-12-06T07:09:00Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a6-e3",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T07:09:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "finding",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "text": "inlier filter kills the banner/watermark false matches"
+   }
+  },
+  {
+   "t": "2026-12-06T07:10:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e7",
+    "tiles": [
+     "tile-0212"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:11:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "A100-80GB",
+   "gpu_count": 1,
+   "cost_usd": 0.269,
+   "payload": {
+    "exp_id": "a0-e7",
+    "tiles": [
+     "tile-0147"
+    ],
+    "status": "ok",
+    "note": "A100-80GB run on tile-0147"
+   }
+  },
+  {
+   "t": "2026-12-06T07:11:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e7",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1612
+   }
+  },
+  {
+   "t": "2026-12-06T07:12:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.1658,
+   "payload": {
+    "exp_id": "a7-e3",
+    "tiles": [
+     "tile-0148"
+    ],
+    "status": "ok",
+    "note": "L40S run on tile-0148"
+   }
+  },
+  {
+   "t": "2026-12-06T07:12:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a5-e5",
+    "tiles": [
+     "tile-0315"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:12:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e7",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T07:13:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "skill_injected",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "skill": "orthogonal-ideas",
+    "reason": "island diversity"
+   }
+  },
+  {
+   "t": "2026-12-06T07:14:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a1-e7",
+    "tiles": [
+     "tile-0212"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0212"
+   }
+  },
+  {
+   "t": "2026-12-06T07:14:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a5-e4",
+    "pass": false,
+    "beats_champion": false,
+    "rating": 1553
+   }
+  },
+  {
+   "t": "2026-12-06T07:14:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "budget_exceeded",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "spent": 30.2,
+    "cap": 30
+   }
+  },
+  {
+   "t": "2026-12-06T07:14:12Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "agent_killed",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "reason": "budget exceeded",
+    "spent": 30.2
+   }
+  },
+  {
+   "t": "2026-12-06T07:15:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e7",
+    "tiles": [
+     "tile-0314"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:15:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e7",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T07:15:48Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "gpu_decision",
+   "gpu_type": "A100-80GB",
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "requested": "A100-80GB",
+    "granted": "A100-80GB",
+    "reason": "district probe, prior pass"
+   }
+  },
+  {
+   "t": "2026-12-06T07:16:00Z",
+   "agent_id": "a5",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a5-e5",
+    "tiles": [
+     "tile-0315"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0315"
+   }
+  },
+  {
+   "t": "2026-12-06T07:16:00Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "A100-80GB",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a6-e4",
+    "tiles": [
+     "tile-0148"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:18:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e7",
+    "tiles": [
+     "tile-0148"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:18:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a4-e5",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1601
+   }
+  },
+  {
+   "t": "2026-12-06T07:19:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a2-e7",
+    "tiles": [
+     "tile-0314"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0314"
+   }
+  },
+  {
+   "t": "2026-12-06T07:20:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a4-e6",
+    "tiles": [
+     "tile-0212"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:20:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e7",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T07:20:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a2-e7",
+    "pass": false,
+    "beats_champion": false,
+    "rating": 1452
+   }
+  },
+  {
+   "t": "2026-12-06T07:22:00Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "A100-80GB",
+   "gpu_count": 1,
+   "cost_usd": 0.269,
+   "payload": {
+    "exp_id": "a6-e4",
+    "tiles": [
+     "tile-0148"
+    ],
+    "status": "ok",
+    "note": "A100-80GB run on tile-0148"
+   }
+  },
+  {
+   "t": "2026-12-06T07:22:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a7-e4",
+    "tiles": [
+     "tile-0149"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:22:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e8",
+    "tiles": [
+     "tile-0149"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:23:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L40S",
+   "gpu_count": 1,
+   "cost_usd": 0.1658,
+   "payload": {
+    "exp_id": "a3-e7",
+    "tiles": [
+     "tile-0148"
+    ],
+    "status": "ok",
+    "note": "L40S run on tile-0148"
+   }
+  },
+  {
+   "t": "2026-12-06T07:23:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a7-e4",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1637
+   }
+  },
+  {
+   "t": "2026-12-06T07:24:00Z",
+   "agent_id": "a4",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a4-e6",
+    "tiles": [
+     "tile-0212"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0212"
+   }
+  },
+  {
+   "t": "2026-12-06T07:24:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a1-e8",
+    "tiles": [
+     "tile-0213"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:26:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a7-e4",
+    "tiles": [
+     "tile-0149"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0149"
+   }
+  },
+  {
+   "t": "2026-12-06T07:26:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a0-e8",
+    "tiles": [
+     "tile-0149"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0149"
+   }
+  },
+  {
+   "t": "2026-12-06T07:26:00Z",
+   "agent_id": "a0",
+   "parent_id": null,
+   "kind": "verdict",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a0-e7",
+    "pass": true,
+    "beats_champion": false,
+    "rating": 1588
+   }
+  },
+  {
+   "t": "2026-12-06T07:27:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "candidate_submitted",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a7-e4",
+    "tile": "tile-0142"
+   }
+  },
+  {
+   "t": "2026-12-06T07:28:00Z",
+   "agent_id": "a1",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a1-e8",
+    "tiles": [
+     "tile-0213"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0213"
+   }
+  },
+  {
+   "t": "2026-12-06T07:28:00Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a6-e5",
+    "tiles": [
+     "tile-0149"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:29:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a3-e8",
+    "tiles": [
+     "tile-0150"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:30:00Z",
+   "agent_id": "a2",
+   "parent_id": null,
+   "kind": "agent_finished",
+   "gpu_type": null,
+   "gpu_count": 0,
+   "cost_usd": 0.0,
+   "payload": {
+    "reason": "island-1 quota reached",
+    "spent": 11.4
+   }
+  },
+  {
+   "t": "2026-12-06T07:31:00Z",
+   "agent_id": "a7",
+   "parent_id": null,
+   "kind": "experiment_started",
+   "gpu_type": "H100",
+   "gpu_count": 1,
+   "cost_usd": 0.0,
+   "payload": {
+    "exp_id": "a7-e5",
+    "tiles": [
+     "tile-0149",
+     "tile-0150"
+    ]
+   }
+  },
+  {
+   "t": "2026-12-06T07:32:00Z",
+   "agent_id": "a6",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a6-e5",
+    "tiles": [
+     "tile-0149"
+    ],
+    "status": "failed",
+    "note": "degenerate: all cameras collinear"
+   }
+  },
+  {
+   "t": "2026-12-06T07:33:00Z",
+   "agent_id": "a3",
+   "parent_id": null,
+   "kind": "experiment_finished",
+   "gpu_type": "L4",
+   "gpu_count": 1,
+   "cost_usd": 0.0493,
+   "payload": {
+    "exp_id": "a3-e8",
+    "tiles": [
+     "tile-0150"
+    ],
+    "status": "ok",
+    "note": "L4 run on tile-0150"
+   }
+  }
+ ],
+ "agents": [
+  {
+   "agent_id": "a0",
+   "parent_id": null,
+   "parents": [],
+   "island": 0,
+   "skills": [
+    "lit-review"
+   ],
+   "status": "running",
+   "spent": 0.868,
+   "experiments": 8,
+   "best_verdict": {
+    "pass": true,
+    "rating": 1588
+   }
+  },
+  {
+   "agent_id": "a1",
+   "parent_id": null,
+   "parents": [],
+   "island": 0,
+   "skills": [
+    "orthogonal-ideas"
+   ],
+   "status": "running",
+   "spent": 0.638,
+   "experiments": 8,
+   "best_verdict": {
+    "pass": true,
+    "rating": 1612
+   }
+  },
+  {
+   "agent_id": "a2",
+   "parent_id": null,
+   "parents": [],
+   "island": 1,
+   "skills": [
+    "scale-test"
+   ],
+   "status": "finished",
+   "spent": 0.82,
+   "experiments": 7,
+   "best_verdict": {
+    "pass": true,
+    "rating": 1508
+   }
+  },
+  {
+   "agent_id": "a3",
+   "parent_id": "a0",
+   "parents": [
+    "a0"
+   ],
+   "island": 0,
+   "skills": [
+    "lit-review",
+    "retrospective",
+    "contrarian"
+   ],
+   "status": "running",
+   "spent": 0.864,
+   "experiments": 8,
+   "best_verdict": {
+    "pass": true,
+    "rating": 1618
+   }
+  },
+  {
+   "agent_id": "a4",
+   "parent_id": "a1",
+   "parents": [
+    "a1"
+   ],
+   "island": 0,
+   "skills": [
+    "orthogonal-ideas",
+    "retrospective"
+   ],
+   "status": "running",
+   "spent": 0.412,
+   "experiments": 6,
+   "best_verdict": {
+    "pass": true,
+    "rating": 1601
+   }
+  },
+  {
+   "agent_id": "a5",
+   "parent_id": "a0",
+   "parents": [
+    "a0",
+    "a2"
+   ],
+   "island": 1,
+   "skills": [
+    "scale-test"
+   ],
+   "status": "killed",
+   "spent": 0.38,
+   "experiments": 5,
+   "best_verdict": {
+    "pass": true,
+    "rating": 1594
+   }
+  },
+  {
+   "agent_id": "a6",
+   "parent_id": "a3",
+   "parents": [
+    "a3"
+   ],
+   "island": 0,
+   "skills": [
+    "retrospective",
+    "scale-test"
+   ],
+   "status": "running",
+   "spent": 0.599,
+   "experiments": 5,
+   "best_verdict": {
+    "pass": true,
+    "rating": 1668
+   }
+  },
+  {
+   "agent_id": "a7",
+   "parent_id": "a1",
+   "parents": [
+    "a1",
+    "a3"
+   ],
+   "island": 0,
+   "skills": [
+    "contrarian",
+    "orthogonal-ideas"
+   ],
+   "status": "running",
+   "spent": 0.314,
+   "experiments": 4,
+   "best_verdict": {
+    "pass": true,
+    "rating": 1637
+   }
+  }
+ ],
+ "leaderboard": [
+  {
+   "agent_id": "a6",
+   "exp_id": "a6-e3",
+   "rating": 1668,
+   "pass": true,
+   "beats_champion": true,
+   "tiles": [
+    "tile-0147"
+   ],
+   "method_md": "# junction merge of street mappers\n\nOne mini-mapper per street, each seeded at an intersection and\nkept inside its own street's images. Junction windows merge\nsub-maps by shared-image anchoring, so parallel streets can\nnever stay disconnected.\n\n- 3 tiles / 1,180 imgs, 4 min on L4\n- registered 91% of tile images\n- champion since t+97m",
+   "thumbnails": [
+    "thumbs/render-1.svg",
+    "thumbs/render-2.svg"
+   ]
+  },
+  {
+   "agent_id": "a3",
+   "exp_id": "a3-e3",
+   "rating": 1602,
+   "pass": true,
+   "beats_champion": false,
+   "tiles": [
+    "tile-0144"
+   ],
+   "method_md": "# VGGT init + overlap-window BA\n\nVGGT gives a global init in one pass; bundle adjustment runs\nonly inside 40-image sliding windows over the overlap graph.\nJunction windows tie the windows together.\n\n- tile-0144, 5.5 min on L40S\n- 88% registered, no floaters",
+   "thumbnails": [
+    "thumbs/render-3.svg"
+   ]
+  },
+  {
+   "agent_id": "a1",
+   "exp_id": "a1-e3",
+   "rating": 1551,
+   "pass": true,
+   "beats_champion": false,
+   "tiles": [
+    "tile-0208"
+   ],
+   "method_md": "# GPS-bracketed expansion\n\nSeed at intersections, register nearest-high-inlier next inside\n10/20/50 m brackets. GPS chooses *what to register*, not just\nthe scale.\n\n- tile-0208, 5.5 min on L40S",
+   "thumbnails": [
+    "thumbs/render-4.svg"
+   ]
+  },
+  {
+   "agent_id": "a5",
+   "exp_id": "a5-e1",
+   "rating": 1538,
+   "pass": true,
+   "beats_champion": false,
+   "tiles": [
+    "tile-0311"
+   ],
+   "method_md": "# MASt3R features + bracket order\n\nDense MASt3R matches replace SIFT pairs, brackets order the\nregistration. Crossover of a0 and a2.\n\n- tile-0311, 5.5 min on L40S",
+   "thumbnails": []
+  }
+ ],
+ "note": "fixture - mirrors ARCH.md schema; real data comes from hub /events /agents /leaderboard"
+}

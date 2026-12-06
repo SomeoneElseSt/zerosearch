@@ -1,0 +1,59 @@
+#!/opt/conda/bin/python
+"""`glomap` wrapper: tolerate colmap 4.x databases.
+
+conda glomap 1.2.0 statically links colmap 3.13, whose Database::Open prepares
+"SELECT 1 FROM pose_priors WHERE image_id". colmap 4.x rewrote pose_priors as
+(pose_prior_id, corr_*), so opening a 4.x-written db SIGABRTs. This wrapper
+recreates pose_priors in the 3.x layout (empty) when needed, then execs the
+real binary at /opt/zs/glomap-real.
+"""
+
+import os
+import sqlite3
+import sys
+
+REAL_GLOMAP = "/opt/conda/bin/glomap-real"
+
+POSE_PRIORS_3X = (
+    "CREATE TABLE pose_priors"
+    "   (image_id            INTEGER  PRIMARY KEY  NOT NULL,"
+    "    position            BLOB,"
+    "    coordinate_system   INTEGER  NOT NULL,"
+    "    position_covariance BLOB,"
+    "    FOREIGN KEY(image_id) REFERENCES images(image_id) ON DELETE CASCADE);"
+)
+
+
+def _db_path(argv):
+    for i, arg in enumerate(argv):
+        if arg == "--database_path" and i + 1 < len(argv):
+            return argv[i + 1]
+        if arg.startswith("--database_path="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+def _shim(db: str) -> None:
+    conn = sqlite3.connect(db)
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(pose_priors)")]
+    if not cols or "image_id" in cols:
+        conn.close()
+        return
+    conn.execute("DROP TABLE pose_priors")
+    conn.execute(POSE_PRIORS_3X)
+    conn.commit()
+    conn.close()
+
+
+def main() -> None:
+    db = _db_path(sys.argv[1:])
+    if db and os.path.isfile(db):
+        try:
+            _shim(db)
+        except Exception as exc:  # never block the real binary
+            print(f"glomap wrapper: pose_priors shim failed: {exc}", file=sys.stderr)
+    os.execv(REAL_GLOMAP, ["glomap"] + sys.argv[1:])
+
+
+if __name__ == "__main__":
+    main()

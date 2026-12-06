@@ -1,0 +1,815 @@
+"""zerosearch-gateway: the only way agents get GPUs.
+
+`run_experiment(agent_id, exp_id, gpu, timeout_s, tiles, gpu_count, allow_hidden)`
+is a Modal Function (SDK-callable) that enforces, in order:
+  killswitch -> agent budget ($30 cap) -> dev-tiles-only -> global <=8-GPU
+  semaphore (modal.Dict conditional-put slots with leases) -> then runs
+  /runs/<agent_id>/<exp_id>/run.py inside the prebuilt image with cityzero-sf
+  read-only at /data, the exp dir at /work, weights read-only at /weights.
+It logs experiment_started/finished events to the hub and returns
+{status, stdout_tail, outputs, cost_usd, ...}.
+
+An ASGI endpoint in the same app gives token-holding sandboxes access:
+  POST /run  -> {call_id}      (spawns run_experiment)
+  GET  /run/{call_id} -> 202 while running, 200 with the result
+  POST /run/{call_id}/cancel, GET /slots, GET /
+
+Deploy:  cd gateway && uv run --with modal modal deploy app.py
+Set ZS_PREBUILT_IMAGE=0 at deploy time to force the light fallback image.
+"""
+
+import modal
+
+APP_NAME = "zerosearch-gateway"
+HUB_APP_NAME = "zerosearch-hub"
+RUNS_VOLUME_NAME = "zerosearch-runs"
+DATA_VOLUME_NAME = "cityzero-sf"
+PRIVATE_VOLUME_NAME = "zerosearch-private"
+WEIGHTS_VOLUME_NAME = "zerosearch-weights"
+STATE_DICT_NAME = "zerosearch-hub-state"
+SLOTS_DICT_NAME = "zerosearch-gpu-slots"
+
+RUNS_MOUNT = "/runs"
+DATA_MOUNT = "/data"
+PRIVATE_MOUNT = "/private"
+WEIGHTS_MOUNT = "/weights"
+
+MAX_GPU_SLOTS = 8  # workspace cap is 10; keep 2 headroom
+MAX_TIMEOUT_S = 1800
+MAX_GPU_COUNT = 4
+WORKER_TIMEOUT_S = MAX_TIMEOUT_S + 180
+RUN_EXPERIMENT_TIMEOUT_S = MAX_TIMEOUT_S + 900  # room for queue wait + cleanup
+DEFAULT_QUEUE_WAIT_S = 180.0
+MAX_QUEUE_WAIT_S = 600.0
+SLOT_LEASE_GRACE_S = 180
+STDOUT_TAIL_BYTES = 8192
+HUB_POST_TIMEOUT_S = 10
+
+# $/GPU-hour from `modal billing rates` (see WORKING.md 16:20 entry).
+GPU_RATES_USD_PER_HOUR = {
+    "cpu": 0.10,
+    "L4": 0.74,
+    "L40S": 1.99,
+    "A100-80GB": 2.69,
+    "H100": 4.29,
+}
+ALLOWED_GPUS = tuple(GPU_RATES_USD_PER_HOUR)
+
+import os  # noqa: E402
+
+
+def _experiment_image() -> tuple[modal.Image, bool]:
+    """Prebuilt image/base.py image if importable; else a light CUDA fallback."""
+    if os.environ.get("ZS_PREBUILT_IMAGE", "1") == "1":
+        try:
+            import sys
+            from pathlib import Path
+
+            image_dir = str(Path(__file__).resolve().parent.parent / "image")
+            if Path(image_dir, "base.py").exists():
+                sys.path.insert(0, image_dir)
+                import base as zs_base  # noqa: PLC0415
+
+                # base.py's tail now removes /root/.local/share/mamba itself
+                # (Modal's uv-into-micromamba injection aborts on the stray
+                # dir) and ships /opt/zs (glomap wrapper + README), so use the
+                # canonical image as-is.
+                return zs_base.base_image, True
+        except Exception as exc:
+            print(f"prebuilt image unavailable ({exc}); using fallback", flush=True)
+    fallback = modal.Image.from_registry(
+        "nvidia/cuda:12.8.1-runtime-ubuntu22.04", add_python="3.12"
+    ).apt_install("ca-certificates")
+    return fallback, False
+
+
+experiment_image, USING_PREBUILT = _experiment_image()
+ctrl_image = modal.Image.debian_slim(python_version="3.12").uv_pip_install("fastapi[standard]")
+
+app = modal.App(APP_NAME)
+runs_volume = modal.Volume.from_name(RUNS_VOLUME_NAME, create_if_missing=True, version=2)
+data_volume = modal.Volume.from_name(DATA_VOLUME_NAME, create_if_missing=True, version=2)
+private_volume = modal.Volume.from_name(PRIVATE_VOLUME_NAME, create_if_missing=True, version=2)
+weights_volume = modal.Volume.from_name(WEIGHTS_VOLUME_NAME, create_if_missing=True, version=2)
+state = modal.Dict.from_name(STATE_DICT_NAME, create_if_missing=True)
+slots = modal.Dict.from_name(SLOTS_DICT_NAME, create_if_missing=True)
+token_secret = modal.Secret.from_name("zerosearch-token")
+
+# Record which experiment image was chosen at deploy time (containers can't
+# re-derive it: ../image/base.py isn't shipped to them).
+if not os.environ.get("MODAL_TASK_ID"):
+    try:
+        state["gateway_prebuilt_image"] = USING_PREBUILT
+    except Exception:
+        pass
+
+
+def _sget(key, default):
+    try:
+        return state[key] if key in state else default
+    except Exception:
+        return default
+
+
+def _parse_gpu(gpu: str) -> tuple[str, int] | None:
+    """Accept 'L4' or 'L4:2'; returns (base, count) or None."""
+    parts = str(gpu).split(":")
+    base = parts[0]
+    if base not in ALLOWED_GPUS:
+        return None
+    count = int(parts[1]) if len(parts) > 1 else 1
+    if base == "cpu":
+        count = 1
+    if count < 1 or count > MAX_GPU_COUNT or count > MAX_GPU_SLOTS:
+        return None
+    return base, count
+
+
+def _rate(base: str) -> float:
+    return GPU_RATES_USD_PER_HOUR[base]
+
+
+def _hub_url() -> str:
+    url = os.environ.get("ZEROSEARCH_HUB_URL") or _sget("hub_url", None)
+    if url:
+        return url.rstrip("/")
+    try:
+        return modal.Function.from_name(HUB_APP_NAME, "api").get_web_url().rstrip("/")
+    except Exception:
+        return "https://stiven-martinez--zerosearch-hub-api.us-east.modal.run"
+
+
+def _tee_stdio(log_path: str, commit=None, every_s: float = 30.0) -> None:
+    """Mirror container stdout+stderr into a volume file — container logs die
+    with the app; this keeps them on the central volume."""
+    import sys
+    import time
+    from pathlib import Path
+
+    try:
+        Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+        fh = open(log_path, "a", buffering=1)
+    except Exception:
+        return
+
+    class _Tee:
+        def __init__(self, orig):
+            self.orig = orig
+            self.last = 0.0
+
+        def write(self, s):
+            try:
+                fh.write(s)
+                if commit and time.time() - self.last > every_s:
+                    commit()
+                    self.last = time.time()
+            except Exception:
+                pass
+            return self.orig.write(s)
+
+        def flush(self):
+            try:
+                fh.flush()
+            except Exception:
+                pass
+            return self.orig.flush()
+
+    sys.stdout = _Tee(sys.stdout)
+    sys.stderr = _Tee(sys.stderr)
+
+
+def _glog(record: dict) -> None:
+    """Append-only durable gateway log on the runs volume — every decision the
+    gateway makes (submissions, rejections, GPU decisions, outcomes) lands here
+    even when the hub is unreachable."""
+    import json
+    import time
+    from pathlib import Path
+
+    try:
+        path = Path(RUNS_MOUNT) / "gateway_log.jsonl"
+        with open(path, "a") as fh:
+            fh.write(json.dumps({"t": time.time(), **record}, separators=(",", ":")) + "\n")
+        # Mutations commit eagerly; request access lines at most every 10s.
+        _glog.last_commit = getattr(_glog, "last_commit", 0.0)
+        if record.get("kind") != "request" or time.time() - _glog.last_commit > 10:
+            runs_volume.commit()
+            _glog.last_commit = time.time()
+    except Exception:
+        pass
+
+
+def _post_event(ev: dict) -> bool:
+    import json
+    import urllib.request
+
+    try:
+        req = urllib.request.Request(
+            f"{_hub_url()}/events",
+            data=json.dumps(ev).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "X-Zerosearch-Token": os.environ.get("ZEROSEARCH_TOKEN", ""),
+            },
+            method="POST",
+        )
+        urllib.request.urlopen(req, timeout=HUB_POST_TIMEOUT_S).read()
+        return True
+    except Exception as exc:
+        print(f"hub event post failed ({ev.get('kind')}): {exc}", flush=True)
+        _glog({"kind": "event_post_failed", "error": str(exc)[:200], "event": ev})
+        return False
+
+
+def _acquire_slots(owner: str, n: int, lease_s: float, wait_s: float,
+                   slot_count: int = MAX_GPU_SLOTS) -> list[str] | None:
+    """Grab n of MAX_GPU_SLOTS Dict keys via atomic put-if-absent. Leases let a
+    dead owner's slots be reclaimed."""
+    import time
+
+    got: list[str] = []
+    deadline = time.time() + wait_s
+    try:
+        while len(got) < n and time.time() < deadline:
+            progressed = False
+            now = time.time()
+            for i in range(slot_count):
+                if len(got) >= n:
+                    break
+                key = f"slot:{i}"
+                cur = slots[key] if key in slots else None
+                if cur and cur.get("expires", 0) > now:
+                    continue
+                if cur:
+                    try:
+                        slots.pop(key)
+                    except Exception:
+                        pass
+                try:
+                    if slots.put(
+                        key, {"owner": owner, "expires": now + lease_s}, skip_if_exists=True
+                    ):
+                        got.append(key)
+                        progressed = True
+                except Exception:
+                    pass
+            if len(got) < n and not progressed:
+                time.sleep(2)
+    except Exception:
+        pass
+    if len(got) >= n:
+        return got
+    for key in got:
+        try:
+            slots.pop(key)
+        except Exception:
+            pass
+    return None
+
+
+def _release_slots(keys: list[str]) -> None:
+    for key in keys:
+        try:
+            slots.pop(key)
+        except Exception:
+            pass
+
+
+def _agent_has_passing_verdict(agent_id: str) -> bool:
+    """Scale GPUs are reserved for runs whose method already passed the verifier."""
+    for cand in _sget("candidates", {}).values():
+        if cand.get("agent_id") == agent_id and cand.get("pass"):
+            return True
+    return False
+
+
+def _decide_gpu(
+    requested: str, count: int, agent_id: str, justification: str, remaining_usd: float
+) -> tuple[str, int, str]:
+    """Grant / downgrade the requested GPU. Queueing itself is the semaphore's
+    job. Policy (woolly-gong, ARCH.md): proxy-tile/basic -> L4, mid -> L40S,
+    A100/H100 only for scale tests after a passing verdict."""
+    base, _ = requested, count
+    justification = (justification or "").strip()
+    if base in ("A100-80GB", "H100"):
+        if not _agent_has_passing_verdict(agent_id):
+            return "L40S", min(count, 2), (
+                f"downgraded {base}: scale GPUs require a prior passing verdict"
+            )
+        if not justification:
+            return "L40S", min(count, 2), (
+                f"downgraded {base}: scale tests need a justification"
+            )
+        return base, count, f"granted {base}: passed-verdict scale test"
+    if base == "L40S":
+        est = _rate(base) * count * MAX_TIMEOUT_S / 3600.0
+        if est > remaining_usd:
+            return "L4", count, f"downgraded L40S: est ${est:.2f} > remaining ${remaining_usd:.2f}"
+        return base, count, "granted L40S (mid tier)"
+    if base == "L4":
+        return base, count, "granted L4 (default tier)"
+    return base, count, "granted cpu"
+
+
+def _hidden_tile_ids() -> set[str]:
+    import json
+    from pathlib import Path
+
+    path = Path(PRIVATE_MOUNT) / "hidden_tiles.json"
+    if not path.exists():
+        return set()
+    try:
+        data = json.loads(path.read_text())
+    except Exception:
+        return set()
+    if isinstance(data, list):
+        return set(map(str, data))
+    if isinstance(data, dict):
+        for key in ("hidden", "hidden_tiles", "tiles"):
+            if isinstance(data.get(key), list):
+                return set(map(str, data[key]))
+    return set()
+
+
+def _valid_tile_ids() -> set[str] | None:
+    import json
+    from pathlib import Path
+
+    path = Path(DATA_MOUNT) / "tiles" / "tiles.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except Exception:
+        return None
+    if isinstance(data, dict):
+        if "tiles" in data and isinstance(data["tiles"], list):
+            return {str(t.get("tile_id", t.get("id", t))) if isinstance(t, dict) else str(t) for t in data["tiles"]}
+        return set(map(str, data.keys()))
+    if isinstance(data, list):
+        return {str(t.get("tile_id", t.get("id"))) if isinstance(t, dict) else str(t) for t in data}
+    return None
+
+
+def _worker(agent_id: str, exp_id: str, tiles: list[str], timeout_s: int) -> dict:
+    """Runs inside the GPU/CPU container: executes run.py with a timeout."""
+    import os
+    import shutil
+    import subprocess
+    import time
+    from pathlib import Path
+
+    entered = time.time()
+    try:
+        runs_volume.reload()
+    except Exception:
+        pass
+    work_dir = Path(RUNS_MOUNT) / agent_id / exp_id
+    run_py = work_dir / "run.py"
+    if not run_py.exists():
+        return {"status": "no_run_py", "entered": entered, "finished": time.time()}
+
+    out_dir = work_dir / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log_path = work_dir / "run.log"
+    env = {
+        **os.environ,
+        "ZEROSEARCH_TILES": ",".join(tiles),
+        "ZEROSEARCH_AGENT_ID": agent_id,
+        "ZEROSEARCH_EXP_ID": exp_id,
+        "DATA_DIR": DATA_MOUNT,
+        "WORK_DIR": str(work_dir),
+        "HF_HOME": f"{WEIGHTS_MOUNT}/hf",
+    }
+    tiles_arg = ",".join(tiles)
+    status, returncode = "ok", 0
+    try:
+        with open(log_path, "wb") as log:
+            proc = subprocess.run(
+                ["python", "run.py", "--tiles", tiles_arg, "--work-dir", str(work_dir)],
+                cwd=work_dir,
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=timeout_s,
+            )
+        returncode = proc.returncode
+        if returncode != 0:
+            status = "error"
+    except subprocess.TimeoutExpired:
+        status, returncode = "timeout", None
+    finished = time.time()
+
+    gpu_name = ""
+    if shutil.which("nvidia-smi"):
+        smi = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+        )
+        gpu_name = smi.stdout.strip().splitlines()[0] if smi.stdout.strip() else ""
+
+    outputs = []
+    if out_dir.exists():
+        outputs = sorted(
+            str(p.relative_to(work_dir)) for p in out_dir.rglob("*") if p.is_file()
+        )
+    try:
+        runs_volume.commit()
+    except Exception:
+        pass
+
+    tail = ""
+    try:
+        with open(log_path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - STDOUT_TAIL_BYTES))
+            tail = f.read().decode("utf-8", errors="replace")
+    except Exception:
+        pass
+    return {
+        "status": status,
+        "returncode": returncode,
+        "stdout_tail": tail,
+        "outputs": outputs,
+        "gpu_name": gpu_name,
+        "entered": entered,
+        "finished": finished,
+    }
+
+
+_WORKER_VOLUMES = {
+    DATA_MOUNT: data_volume.with_mount_options(read_only=True),
+    RUNS_MOUNT: runs_volume,
+    WEIGHTS_MOUNT: weights_volume.with_mount_options(read_only=True),
+}
+_WORKER_KWARGS = dict(
+    image=experiment_image,
+    volumes=_WORKER_VOLUMES,
+    cpu=8,
+    memory=32768,
+    timeout=WORKER_TIMEOUT_S,
+    max_containers=MAX_GPU_SLOTS,
+)
+
+WORKER_FUNCS = {
+    "cpu": app.function(
+        name="worker_cpu",
+        image=experiment_image,
+        volumes=_WORKER_VOLUMES,
+        cpu=4,
+        memory=16384,
+        timeout=WORKER_TIMEOUT_S,
+        max_containers=MAX_GPU_SLOTS,
+    )(_worker)
+}
+for _gpu in ("L4", "L40S", "A100-80GB", "H100"):
+    WORKER_FUNCS[_gpu] = app.function(
+        name="worker_" + _gpu.lower().replace("-", "_"), gpu=_gpu, **_WORKER_KWARGS
+    )(_worker)
+
+
+@app.function(
+    image=ctrl_image,
+    volumes={
+        RUNS_MOUNT: runs_volume,  # rw: gateway_log.jsonl + fn stdout live here
+        DATA_MOUNT: data_volume.with_mount_options(read_only=True),
+        PRIVATE_MOUNT: private_volume.with_mount_options(read_only=True),
+    },
+    secrets=[token_secret],
+    timeout=RUN_EXPERIMENT_TIMEOUT_S,
+    max_containers=32,
+)
+def run_experiment(
+    agent_id: str,
+    exp_id: str,
+    gpu: str = "L4",
+    timeout_s: int = MAX_TIMEOUT_S,
+    tiles: list[str] = (),
+    gpu_count: int = 1,
+    allow_hidden: bool = False,
+    queue_wait_s: float = DEFAULT_QUEUE_WAIT_S,
+    justification: str = "",
+) -> dict:
+    import re
+    import time
+    from pathlib import Path
+
+    started = time.time()
+    result = {
+        "status": "error",
+        "agent_id": agent_id,
+        "exp_id": exp_id,
+        "stdout_tail": "",
+        "outputs": [],
+        "cost_usd": 0.0,
+    }
+    _glog({"kind": "run_submitted", "agent_id": agent_id, "exp_id": exp_id,
+           "gpu": gpu, "gpu_count": gpu_count, "timeout_s": timeout_s,
+           "tiles": tiles, "justification": justification[:300]})
+    _tee_stdio(f"{RUNS_MOUNT}/{agent_id}/{exp_id}/gateway_fn_stdout.log",
+               runs_volume.commit)
+
+    def _reject(status: str, error: str = "") -> dict:
+        _glog({"kind": "run_rejected", "agent_id": agent_id, "exp_id": exp_id,
+               "status": status, "error": error})
+        return {**result, "status": status, "error": error}
+
+    if not all(re.fullmatch(r"[A-Za-z0-9_-]+", value) for value in (agent_id, exp_id)):
+        return _reject("invalid_id", "invalid agent or experiment id")
+    launch_id, _, _ = agent_id.partition("-")
+    launch = _sget(f"launch:{launch_id}", {})
+    if launch and not exp_id.startswith(f"{agent_id}-"):
+        return _reject("invalid_id", f"experiment id must begin with {agent_id}-")
+    if launch and time.time() >= launch["deadline"]:
+        return _reject("deadline", "launch deadline reached")
+    preflight = launch.get("preflight", False)
+
+    parsed = _parse_gpu(gpu)
+    if not parsed:
+        return _reject("invalid_gpu", f"gpu must be one of {ALLOWED_GPUS} optionally with :<1-{MAX_GPU_COUNT}>")
+    base, count = parsed
+    if gpu_count and gpu_count > 1 and base != "cpu":
+        count = gpu_count
+        if count > MAX_GPU_COUNT or count > MAX_GPU_SLOTS:
+            return _reject("invalid_gpu")
+    if preflight and base != "cpu":
+        base, count = "L4", 1
+    timeout_s = max(1, min(int(timeout_s), MAX_TIMEOUT_S))
+    queue_wait_s = max(0.0, min(float(queue_wait_s), MAX_QUEUE_WAIT_S))
+    tiles = [str(t) for t in tiles]
+
+    if _sget("killswitch", False):
+        _glog({"kind": "run_rejected", "agent_id": agent_id, "exp_id": exp_id,
+               "status": "killswitch"})
+        _post_event(
+            {
+                "agent_id": agent_id,
+                "kind": "experiment_finished",
+                "gpu_type": base,
+                "gpu_count": count,
+                "cost_usd": 0.0,
+                "payload": {"exp_id": exp_id, "status": "killswitch"},
+            }
+        )
+        return {**result, "status": "killswitch"}
+
+    hidden = _hidden_tile_ids()
+    if hidden and not allow_hidden:
+        bad = [t for t in tiles if t in hidden]
+        if bad:
+            return _reject("rejected_hidden_tiles",
+                           f"tiles not for agents: {bad[:3]}{'...' if len(bad) > 3 else ''}")
+
+    valid = _valid_tile_ids()
+    if valid is not None:
+        bad = [t for t in tiles if t not in valid]
+        if bad:
+            return _reject("unknown_tiles",
+                           f"unknown tile ids: {bad[:3]}{'...' if len(bad) > 3 else ''}")
+
+    try:
+        runs_volume.reload()
+    except Exception:
+        pass
+    if not (Path(RUNS_MOUNT) / agent_id / exp_id / "run.py").exists():
+        return _reject("no_run_py", f"/runs/{agent_id}/{exp_id}/run.py not found")
+
+    spent = float(_sget("spend", {}).get(agent_id, 0.0))
+    cap = float(_sget("budget_cap_usd", 30.0))
+
+    requested_gpu = f"{base}:{count}" if count > 1 else base
+    if base != "cpu":
+        base, count, reason = _decide_gpu(
+            base, count, agent_id, justification, cap - spent
+        )
+        _post_event(
+            {
+                "agent_id": agent_id,
+                "kind": "gpu_decision",
+                "gpu_type": base,
+                "gpu_count": count,
+                "cost_usd": 0.0,
+                "payload": {
+                    "exp_id": exp_id,
+                    "requested": requested_gpu,
+                    "granted": f"{base}:{count}" if count > 1 else base,
+                    "reason": reason,
+                    "justification": justification[:300],
+                },
+            }
+        )
+    result["granted_gpu"] = f"{base}:{count}" if count > 1 else base
+
+    estimate = _rate(base) * count * timeout_s / 3600.0
+    if spent + estimate > cap:
+        result["status"] = "budget_exceeded"
+        result["error"] = f"spent ${spent:.3f} + est ${estimate:.3f} > cap ${cap:.2f}"
+        _post_event(
+            {
+                "agent_id": agent_id,
+                "kind": "budget_exceeded",
+                "gpu_type": base,
+                "gpu_count": count,
+                "cost_usd": 0.0,
+                "payload": {"exp_id": exp_id, "spent": spent, "estimate": estimate, "cap": cap},
+            }
+        )
+        return result
+
+    held: list[str] = []
+    if base != "cpu":
+        lease = timeout_s + SLOT_LEASE_GRACE_S
+        held = _acquire_slots(f"{agent_id}/{exp_id}", count, lease, queue_wait_s,
+                              slot_count=1 if preflight else MAX_GPU_SLOTS)
+        if held is None:
+            return _reject("gpu_unavailable",
+                           f"could not acquire {count} GPU slot(s) in {queue_wait_s:.0f}s")
+
+    call_id = None
+    events_ok = True
+    try:
+        if _sget("killswitch", False) or (launch and time.time() >= launch["deadline"]):
+            return _reject("stopped", "killswitch or launch deadline reached")
+        if launch:
+            timeout_s = min(timeout_s, max(1, int(launch["deadline"] - time.time())))
+        events_ok = _post_event(
+            {
+                "agent_id": agent_id,
+                "kind": "experiment_started",
+                "gpu_type": base,
+                "gpu_count": count,
+                "cost_usd": 0.0,
+                "payload": {"exp_id": exp_id, "tiles": tiles, "timeout_s": timeout_s},
+            }
+        )
+        fn = WORKER_FUNCS[base]
+        if count > 1:
+            fn = fn.with_options(gpu=f"{base}:{count}")
+        call = fn.spawn(agent_id, exp_id, tiles, timeout_s)
+        call_id = call.object_id
+        try:
+            out = call.get(timeout=timeout_s + 120)
+        except TimeoutError:
+            try:
+                call.cancel(terminate_containers=True)
+            except Exception:
+                pass
+            out = {"status": "timeout", "entered": started, "finished": time.time()}
+        except Exception as exc:
+            out = {
+                "status": "crashed",
+                "error": f"{type(exc).__name__}: {exc}"[:500],
+                "entered": started,
+                "finished": time.time(),
+            }
+    finally:
+        _release_slots(held)
+
+    seconds = max(0.0, float(out.get("finished", time.time())) - float(out.get("entered", started)))
+    cost = round(_rate(base) * count * seconds / 3600.0, 6)
+    events_ok = (
+        _post_event(
+            {
+                "agent_id": agent_id,
+                "kind": "experiment_finished",
+                "gpu_type": base,
+                "gpu_count": count,
+                "cost_usd": cost,
+                "payload": {
+                    "exp_id": exp_id,
+                    "status": out.get("status"),
+                    "seconds": round(seconds, 2),
+                    "call_id": call_id,
+                    "tiles": tiles,
+                },
+            }
+        )
+        and events_ok
+    )
+    result.update(
+        {
+            "status": out.get("status", "error"),
+            "stdout_tail": out.get("stdout_tail", ""),
+            "outputs": out.get("outputs", []),
+            "cost_usd": cost,
+            "seconds": round(seconds, 2),
+            "call_id": call_id,
+            "gpu_name": out.get("gpu_name", ""),
+            "events_logged": events_ok,
+        }
+    )
+    if out.get("error"):
+        result["error"] = out["error"]
+    _glog({"kind": "run_finished", "agent_id": agent_id, "exp_id": exp_id,
+           "status": result["status"], "error": result.get("error"),
+           "cost_usd": cost, "seconds": result["seconds"],
+           "call_id": call_id, "granted_gpu": result.get("granted_gpu"),
+           "events_logged": events_ok})
+    return result
+
+
+@app.function(
+    image=ctrl_image,
+    volumes={RUNS_MOUNT: runs_volume},
+    secrets=[token_secret],
+    scaledown_window=120,
+    max_containers=2,
+)
+@modal.concurrent(max_inputs=32)
+@modal.asgi_app()
+def api():
+    import json
+    import os
+    import time
+
+    from fastapi import FastAPI, HTTPException, Request
+    from fastapi.responses import JSONResponse
+
+    TOKEN = os.environ.get("ZEROSEARCH_TOKEN", "")
+    api = FastAPI(title=APP_NAME)
+    runner = modal.Function.from_name(APP_NAME, "run_experiment")
+    _tee_stdio(f"{RUNS_MOUNT}/gateway_api_stdout.log", runs_volume.commit)
+
+    @api.middleware("http")
+    async def auth(request: Request, call_next):
+        if request.url.path == "/":
+            return await call_next(request)
+        if not TOKEN or request.headers.get("x-zerosearch-token") != TOKEN:
+            return JSONResponse({"error": "missing or bad X-Zerosearch-Token"}, status_code=401)
+        return await call_next(request)
+
+    @api.middleware("http")
+    async def access_log(request: Request, call_next):
+        started = time.time()
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            _glog({"kind": "request", "method": request.method,
+                   "path": request.url.path, "status": 500,
+                   "ms": int((time.time() - started) * 1000),
+                   "error": str(exc)[:300]})
+            raise
+        _glog({"kind": "request", "method": request.method,
+               "path": request.url.path, "status": response.status_code,
+               "ms": int((time.time() - started) * 1000)})
+        return response
+
+    @api.get("/")
+    def root():
+        return {
+            "ok": True,
+            "service": APP_NAME,
+            "allowed_gpus": ALLOWED_GPUS,
+            "max_gpu_slots": MAX_GPU_SLOTS,
+            "prebuilt_image": _sget("gateway_prebuilt_image", USING_PREBUILT),
+        }
+
+    @api.post("/run")
+    async def submit(request: Request):
+        body = await request.json()
+        if not isinstance(body, dict) or not body.get("agent_id") or not body.get("exp_id"):
+            raise HTTPException(400, "need agent_id and exp_id")
+        args = {
+            "agent_id": body["agent_id"],
+            "exp_id": body["exp_id"],
+            "gpu": body.get("gpu", "L4"),
+            "timeout_s": body.get("timeout_s", MAX_TIMEOUT_S),
+            "tiles": body.get("tiles", []),
+            "gpu_count": body.get("gpu_count", 1),
+            "queue_wait_s": body.get("queue_wait_s", DEFAULT_QUEUE_WAIT_S),
+            "justification": body.get("justification", ""),
+        }
+        call = await runner.spawn.aio(**args)
+        return {"call_id": call.object_id}
+
+    @api.get("/run/{call_id}")
+    async def result(call_id: str):
+        call = modal.FunctionCall.from_id(call_id)
+        try:
+            return await call.get.aio(timeout=0)
+        except TimeoutError:
+            return JSONResponse({"status": "running"}, status_code=202)
+
+    @api.post("/run/{call_id}/cancel")
+    async def cancel(call_id: str):
+        call = modal.FunctionCall.from_id(call_id)
+        try:
+            await call.cancel.aio(terminate_containers=True)
+        except Exception as exc:
+            raise HTTPException(500, f"cancel failed: {exc}")
+        return {"ok": True}
+
+    @api.get("/slots")
+    def slot_status():
+        used = []
+        now = time.time()
+        for i in range(MAX_GPU_SLOTS):
+            key = f"slot:{i}"
+            cur = slots[key] if key in slots else None
+            if cur and cur.get("expires", 0) > now:
+                used.append({"slot": key, **cur})
+        return {"max": MAX_GPU_SLOTS, "used": used, "free": MAX_GPU_SLOTS - len(used)}
+
+    return api
