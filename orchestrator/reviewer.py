@@ -22,6 +22,9 @@ from pathlib import Path
 INFERENCE_BASE = "https://inference.us-west.modal.direct/v1"
 REVIEWER_MODEL_ID = "stiven-martinez--ep-zerosearch-orch-kimi-server.us-west.modal.direct"
 REVIEW_INTERVAL_SECONDS = 30 * 60
+# The first review of a process comes early: with frequent resumes the 30-min
+# timer never fired (0 review events).
+FIRST_REVIEW_SECONDS = 5 * 60
 # ~60k tokens of input at a rough 4 chars/token.
 REVIEW_INPUT_MAX_CHARS = 240_000
 NOTES_MAX_CHARS = 30_000

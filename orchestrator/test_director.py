@@ -344,7 +344,7 @@ def test_dedupe_snapshot():
         original = resume.snapshot_path
         resume.snapshot_path = lambda orch_: path
         try:
-            fresh._restore_dedupe()
+            fresh._restore_snapshot_state()
         finally:
             resume.snapshot_path = original
     assert fresh._main_seen == orch._main_seen, fresh._main_seen
@@ -678,6 +678,24 @@ def test_reviewer_live():
     return "live Kimi reviewer call ok"
 
 
+def test_review_timing():
+    import reviewer
+
+    orch = make_orchestrator({})
+    now = time.time()
+    assert abs(orch._next_review - (now + reviewer.FIRST_REVIEW_SECONDS)) < 60, \
+        orch._next_review - now  # first review 5 min after start
+    orch._last_review_at = now - 60
+    orch.restore_review_state({"last_review_at": now - 60})
+    assert abs(orch._next_review - (now - 60 + reviewer.REVIEW_INTERVAL_SECONDS)) < 60, \
+        orch._next_review - now  # resumed 1 min after a review: no double-up
+    orch.restore_review_state({"last_review_at": now - 3600})
+    assert abs(orch._next_review - (now + reviewer.FIRST_REVIEW_SECONDS)) < 60, \
+        orch._next_review - now  # 1h overdue: fire 5 min after this start
+    assert orch.review_state() == {"last_review_at": now - 3600}, orch.review_state()
+    return "review timing: first review after 5 min, resume keeps the 30-min cadence"
+
+
 def main():
     checks = (test_forward_reports, test_report_aborts_then_pauses,
               test_turn_settle_forwards_and_pauses, test_continue_and_stop,
@@ -687,7 +705,8 @@ def main():
               test_resume_live_launch_shape, test_deprecated_mode_flag_still_parses,
               test_snapshot_volume_fallback, test_adopt_tolerates_incomplete_snapshot,
               test_continue_relaunches_dead_pi, test_driver_queueing,
-              test_review_input_builder, test_portfolio_footer, test_reviewer_live)
+              test_review_input_builder, test_portfolio_footer, test_reviewer_live,
+              test_review_timing)
     for check in checks:
         print("ok:", check())
     print("all director tests passed")

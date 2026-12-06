@@ -96,7 +96,10 @@ class DirectorOrchestrator(core.Orchestrator):
         self._acks: list[tuple[float, str]] = []  # success notes, batched to main
         self._proc_started_at = time.time()
         self._last_main_spawn = 0.0
-        self._next_review = time.time() + reviewer.REVIEW_INTERVAL_SECONDS
+        self._last_review_at = 0.0
+        # First review early (frequent resumes used to reset a 30-min timer
+        # forever); a resume keeps the 30-min cadence of the last review.
+        self._next_review = time.time() + reviewer.FIRST_REVIEW_SECONDS
         self._review_thread: threading.Thread | None = None
         self._last_review_trend = ""
 
@@ -350,15 +353,29 @@ class DirectorOrchestrator(core.Orchestrator):
         if self._main_since or self._report_since:
             self._main_init = True
 
-    def _restore_dedupe(self) -> None:
+    def review_state(self) -> dict:
+        return {"last_review_at": self._last_review_at}
+
+    def restore_review_state(self, data: dict) -> None:
+        """A resume never doubles a review: next = 30 min after the last one,
+        but at least FIRST_REVIEW_SECONDS after this process started."""
+        last = float((data or {}).get("last_review_at") or 0)
+        if not last:
+            return
+        self._last_review_at = last
+        self._next_review = max(time.time() + reviewer.FIRST_REVIEW_SECONDS,
+                                last + reviewer.REVIEW_INTERVAL_SECONDS)
+
+    def _restore_snapshot_state(self) -> None:
         """Read the FINAL snapshot after the handoff: the previous process may have
         saved handled keys while we were starting up."""
-        dedupe = (resume._load_snapshot(self) or {}).get("dedupe") or {}
-        if not dedupe:
-            return
-        self.restore_dedupe_state(dedupe)
-        self.log(f"resume dedupe: {len(self._main_seen)} main command(s), "
-                 f"{len(self._report_seen)} report(s) already handled")
+        snapshot = resume._load_snapshot(self) or {}
+        dedupe = snapshot.get("dedupe") or {}
+        if dedupe:
+            self.restore_dedupe_state(dedupe)
+            self.log(f"resume dedupe: {len(self._main_seen)} main command(s), "
+                     f"{len(self._report_seen)} report(s) already handled")
+        self.restore_review_state(snapshot.get("review") or {})
 
     def _since(self, last: str | None, first_poll: bool) -> str | None:
         """Hub `since` is exclusive: overlap + key dedupe never drops same-second events.
@@ -678,6 +695,7 @@ class DirectorOrchestrator(core.Orchestrator):
         if not reply:
             self.log("fresh-eyes review skipped: reviewer call failed")
             return
+        self._last_review_at = time.time()
         self._last_review_trend = reviewer.metric_trend(reply)
         self.hub.event("review", agent_id=self._main_id(), payload={"text": reply})
         self._tell_main("[Fresh-eyes review] " + reply)
@@ -773,7 +791,7 @@ class DirectorOrchestrator(core.Orchestrator):
             return 1
         self._wait_for_handoff(state)
         if self.resume_id:
-            self._restore_dedupe()  # after the handoff: the old process's final snapshot
+            self._restore_snapshot_state()  # after the handoff: the old process's final snapshot
 
         if self.resume_id:
             self._adopt_resumed()
