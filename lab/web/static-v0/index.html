@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>zerosearch lab</title>
+  <link rel="stylesheet" href="style.css?v=4">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">zs</span>
+        <span class="brand-name">lab</span>
+      </div>
+      <div class="topbar-status">
+        <label class="launch-picker">
+          <span class="launch-label">launch</span>
+          <select id="launch-select" class="launch-select"></select>
+        </label>
+        <span id="hub-status" class="hub-status"><span class="dot"></span><span class="hub-label">hub…</span></span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="pane agents-pane">
+        <div class="pane-head">
+          <span class="pane-title">Agents</span>
+          <span id="agent-count" class="pane-count"></span>
+        </div>
+        <div id="agents-list" class="agents-list">
+          <div class="empty">No agents yet.</div>
+        </div>
+      </aside>
+
+      <section class="pane chat-pane">
+        <div class="chat-head">
+          <div class="chat-head-main">
+            <div id="chat-title" class="chat-title">Select an agent</div>
+            <div id="chat-meta" class="chat-meta"></div>
+          </div>
+          <div id="chat-step" class="chat-step"></div>
+        </div>
+        <div id="thread" class="thread">
+          <div class="empty">Pick an agent on the left to follow its loop and chat.</div>
+        </div>
+        <form id="composer" class="composer" autocomplete="off">
+          <input id="message-input" class="composer-input" type="text" placeholder="Steer this agent…" disabled>
+          <button id="send-button" class="send-button" type="submit" disabled>Send</button>
+        </form>
+      </section>
+
+      <aside class="pane side-pane">
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="findings" role="tab">Findings</button>
+          <button class="tab" data-tab="tasks" role="tab">Tasks</button>
+        </div>
+        <div id="side-body" class="side-body"></div>
+      </aside>
+    </main>
+  </div>
+  <script src="app.js?v=4"></script>
+</body>
+</html>

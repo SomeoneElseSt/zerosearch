@@ -1,0 +1,28 @@
+{
+  "subq": {
+    "baseUrl": "https://api.subq.ai/v1",
+    "api": "openai-completions",
+    "apiKey": "${SUBQ_API_KEY}",
+    "compat": { "supportsDeveloperRole": false, "supportsStore": false },
+    "models": [
+      {
+        "id": "subq-savant-latest",
+        "name": "SubQ Savant",
+        "reasoning": true,
+        "input": ["text", "image"],
+        "contextWindow": 4000000,
+        "cost": { "input": 0.0126, "output": 0.3947, "cacheRead": 0.0025, "cacheWrite": 0 },
+        "thinkingLevelMap": { "minimal": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max", "off": null }
+      },
+      {
+        "id": "subq-1p2-medium",
+        "name": "SubQ Preview 1 (1p2-medium)",
+        "reasoning": true,
+        "input": ["text"],
+        "contextWindow": 393216,
+        "cost": { "input": 0.033, "output": 1.04, "cacheRead": 0.007, "cacheWrite": 0 },
+        "thinkingLevelMap": { "minimal": "low", "low": "low", "medium": "high", "high": "high", "xhigh": "xhigh", "max": "max", "off": null }
+      }
+    ]
+  }
+}

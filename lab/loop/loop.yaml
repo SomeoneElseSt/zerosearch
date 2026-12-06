@@ -1,0 +1,192 @@
+# The one research loop. Every lab agent (director and researchers) runs these steps in
+# order; the hub judges each written entry with SubQ Snap against the criteria below.
+# Editing this file changes every agent. Keep instructions short and concrete.
+version: 1
+
+threshold: 0.5
+
+steps:
+  - id: orient
+    title: Orient
+    instructions: |
+      Reread where you are before choosing anything.
+
+      1. `zs loop status` for your cycle, steps done and the notebook entries of this cycle.
+      2. `zs task show <task_id>` for your own task, then the tasks it came from
+         (source_task_ids) and `zs finding list` for what the team already knows.
+      3. Write down, in your entry: what the task asks for, what has already been tried
+         (by you, a parent task or a colleague), what therefore NOT to repeat, and the one
+         thing you will do next. Be specific about the next action.
+    criteria:
+      task_named: "Does the entry name the task it is working on and say what that task is asking for?"
+      prior_work: "Does the entry mention at least one specific thing already tried that it will not repeat?"
+      next_action: "Does the entry state a concrete next action rather than a vague intention?"
+
+  - id: hypothesis
+    title: Hypothesis
+    instructions: |
+      Write the idea and the expected outcome BEFORE running anything.
+
+      - One sentence: "If <change>, then <measurable effect>, because <mechanism>."
+      - The expected outcome must be checkable: a number (coverage, inliers, reprojection
+        error, seconds, PSNR) or a visible effect in a render.
+      - Say what would falsify it: which observation would make you drop the idea.
+      - Design it as a cheap proxy first (one dev tile, a few hundred images). Read the
+        scale-test skill before choosing the size.
+    skills: [scale-test]
+    criteria:
+      testable: "Does the entry state a specific, testable claim about what will happen?"
+      expected_outcome: "Does it state an expected result (a number or a visible effect) that could be wrong?"
+      falsifier: "Does it say what observation would make it abandon the idea?"
+    role_overrides:
+      director:
+        instructions: |
+          As director, your hypothesis is about the PORTFOLIO, not a GPU experiment.
+
+          - Which direction do you expect to win, which to fail, and why? Name the
+            mechanism you believe in, not just the task title.
+          - What result from a researcher would confirm or kill each direction? State a
+            number or a visible effect you expect to come back.
+          - Say what would change your mind: which finding would make you close a task,
+            move a researcher, or start a new direction.
+          Keep it to a few lines; it is a bet you will check against the next findings.
+        criteria:
+          direction_named: "Does the entry name a direction in the portfolio it expects to win or fail, and why?"
+          expected_result: "Does it state the result it expects researchers to bring back (a number or a visible effect) that could be wrong?"
+          mind_changer: "Does it say what result from researchers would change its mind?"
+
+  - id: research
+    title: Research
+    instructions: |
+      Run the experiment, or (as director) move the task graph.
+
+      Researcher: implement `run.py` under `/runs/<agent_id>/<exp_id>/`, check it with
+      `zs experiment run --preflight --exp-id <exp_id> --tiles <tile>`, then run it for real
+      with `zs experiment run --exp-id <exp_id> --gpu L4 --tiles <tile_ids>`. One experiment
+      per pass. Report its id, what it measured and where the outputs are.
+      Watch the cost: a few hundred to ~1000 images, aim under ~3 min of GPU.
+    criteria:
+      experiment_ran: "Does the entry report an experiment id that was actually run through the gateway?"
+      hypothesis_tested: "Does the entry say which part of the hypothesis the experiment tested?"
+      measured: "Does the entry include at least one measured number or a concrete output path from the run?"
+    role_overrides:
+      director:
+        instructions: |
+          You are the director: do not run experiments yourself, move the task graph.
+
+          - Read `zs task list --status open|claimed`, new findings (`zs finding list`) and
+            the researchers' results.
+          - `zs task create --title <title> --brief <brief> --source-task-ids <ids>` for a
+            genuinely new direction; close finished or dead tasks with
+            `zs task close <task_id> --outcome "<what was learned>"`.
+          - Keep ~N researchers busy on DIVERSE tasks: do not hand out two variants of the
+            same idea, and keep at least one researcher on something broadly different from
+            the current best direction.
+          - Point a new task at other tasks' results by id so nobody repeats work.
+        criteria:
+          task_moved: "Does the entry name a task that was created, closed or reassigned in this step?"
+          diversity: "Does the entry explain why the tasks it acted on differ from each other or from what is already running?"
+          evidence: "Does the entry justify the move with findings or results from researchers rather than a guess?"
+
+  - id: look
+    title: Look
+    instructions: |
+      Examine the ACTUAL output, not the log line that says it finished.
+
+      - Open the render or the failure case: images under the run's out/ dir, a metrics
+        file, the worst tile, a degenerate camera layout.
+      - Compare it with the expected outcome you wrote in the hypothesis.
+      - Say WHY it differs (or why it matched): a mechanism, a bug, bad data, a cost wall.
+        "It worked" and "it failed" are not explanations.
+      - Pull the lesson forward: was the failure in the idea, the implementation or the
+        evaluation? Read the retrospective skill.
+    skills: [retrospective]
+    criteria:
+      actual_output: "Does the entry describe what the run actually produced, including a render or failure case it looked at?"
+      compared: "Does it compare the actual result with the expected outcome written in the hypothesis?"
+      why: "Does it give a reason for the difference rather than just restating the result?"
+    role_overrides:
+      director:
+        instructions: |
+          As director, look at the researchers' findings and results, not at renders.
+
+          - `zs finding list` and `zs task list`: which claims came back, with what numbers,
+            and which directions are now dead or alive?
+          - For each new finding decide: believe, doubt (needs an experiment), or duplicate.
+            Say why, citing the numbers.
+          - Read at least one output path a researcher pointed at rather than trusting the
+            summary.
+        criteria:
+          findings_read: "Does the entry name specific researcher findings or task results it read, with their numbers?"
+          judged: "Does it say whether it believes, doubts or rejects each one and why?"
+          cross_checked: "Does it check a claim against an actual output or another finding rather than the summary alone?"
+
+  - id: check_x
+    title: Check the feed
+    instructions: |
+      `zs feed -n 10` for the items you have not seen - Hugging Face trending papers,
+      newest arXiv cs.CV/cs.GR/cs.RO and community items - then `zs finding list` for what
+      colleagues posted since your last check. Skim, pick 1-3 papers/items that could
+      transfer to our problem (poses, splats, SfM, street imagery, scaling), open the best
+      ones with `zs feed open <item_id>`, and write down what you would borrow. "Nothing
+      transfers" is a fine takeaway if you say why.
+    skills: [feed-reading]
+    criteria:
+      feed_read: "Does the entry mention specific feed papers/items or colleague findings it read since the last check?"
+      takeaway: "Does it extract a takeaway that could apply to our problem, or say explicitly why nothing transfers?"
+
+  - id: diverge
+    title: Diverge
+    instructions: |
+      Leave the current idea for a moment and look for a better one.
+
+      - Generate 2-3 new or borrowed ideas; mix two (yours + a paper's mechanism, or two
+        papers from different eras).
+      - Read more on the best 1-2: `zs lit search "<subproblem>"`, `zs lit read <arxiv_id>`,
+        and Perplexity for web sources when available.
+      - Pick the one worth testing next and say why it beats the current direction. Do not
+        re-pick an idea that differs only in hyperparameters.
+    skills: [orthogonal-ideas, contrarian, old-ideas-remix, lit-review]
+    criteria:
+      new_ideas: "Does the entry list at least one idea that is new to this task or borrowed from outside?"
+      mixed: "Does it combine or compare two ideas rather than restating one?"
+      read_more: "Does it name the source it read on the best idea and what it took from it?"
+      picked: "Does it pick the idea worth testing next and say why?"
+
+  - id: data
+    title: Data
+    instructions: |
+      Ask whether the data is the problem before blaming the method.
+
+      - Is the failure caused by coverage, missing metadata, dashcam redundancy, bad
+        matches, unknown intrinsics? Look at the actual inputs for the tile.
+      - If yes, name a concrete change: a new source (see DATA_SOURCES.md), augmentation,
+        filtering (banners/watermarks/sky), or subsampling (every Nth dashcam frame).
+      - If no, say why not, concretely: what you checked and what it ruled out. A reasoned
+        "no" is a complete answer. Read the data-check skill.
+    skills: [data-check]
+    criteria:
+      data_question: "Does the entry ask whether the data is the cause of the current failure or ceiling?"
+      concrete_option: "Does it name a concrete data change (source, augmentation, filtering, subsampling) or give a specific reason none applies?"
+      checked: "Does it cite something it actually inspected in the data rather than assuming?"
+
+  - id: reflect
+    title: Reflect
+    instructions: |
+      Close the cycle in the notebook.
+
+      - One claim: what did this cycle teach? Not a summary of what you did.
+      - Decide ONE of: continue (same direction, next concrete step), pivot (new
+        direction, say which), propose a task (director material), or stop (the direction
+        is exhausted, say why).
+      - Say what the next cycle will do differently.
+      Then `zs loop done reflect "<entry>"`. After it passes the cycle increments and all
+      steps reset.
+    criteria:
+      lesson: "Does the entry state what this cycle taught in one claim?"
+      decision: "Does it choose one of continue, pivot, propose a task or stop, with a reason?"
+      next: "Does it say what the next cycle will do differently?"
+
+gates:
+  experiment:
+    ready: "Given this cycle's loop log, has the agent done orient and written a hypothesis this cycle, and (if this is not its first cycle) completed check_x, diverge, data and reflect since its last experiment?"

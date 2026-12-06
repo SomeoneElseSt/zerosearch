@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""zs - the lab agent CLI. Auto-discovers cmd_*.py modules next to this file.
+
+Each command module exposes register(subparsers); the entry adds them all and
+dispatches to the args.fn the module set. Config and hub helpers live in zslib.
+
+Commands (owned by the hub pane): loop, task, finding, agents.
+Other panes add feed, experiment, lit, runs.
+"""
+
+import argparse
+import importlib
+import os
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+COMMAND_PREFIX = "cmd_"
+
+
+def command_modules():
+    for path in sorted(HERE.glob(f"{COMMAND_PREFIX}*.py")):
+        yield importlib.import_module(path.stem)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="zs", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    subparsers = parser.add_subparsers(dest="command")
+    for module in command_modules():
+        module.register(subparsers)
+    args = parser.parse_args(argv)
+    if not hasattr(args, "fn"):
+        parser.print_help()
+        return 1
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

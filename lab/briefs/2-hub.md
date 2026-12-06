@@ -1,0 +1,12 @@
+# Brief 2: the lab hub + Snap + the zs CLI core
+Read `lab/CONTRACT.md` first. You own `lab/hub/` and `lab/zs/` (entry + cmd_loop, cmd_task, cmd_finding, cmd_agents).
+
+Build:
+1. `lab/hub/snap.py`: `decide(state, questions, images=None) -> dict | None` against SubQ Snap (`subq-snap-latest`, docs: https://docs.subq.ai/markdown/endpoints/decisions-api.md — fetch it). Retries on 429/5xx with backoff, None on failure with a logged reason. A `fit(items, max_chars)` helper that truncates the novelty context.
+2. `lab/hub/app.py`: Modal app `zslab-hub`, FastAPI ASGI endpoint, every route in the contract. Storage: Volume `zslab` (JSONL/JSON files) + `modal.Dict zslab-hub-state` for small counters; pick what keeps it simple and safe under concurrent writes (one container `max_containers=1` + an asyncio lock is fine). Ship `lab/loop/` into the image (`add_local_dir`) and read loop.yaml from it (pane 1 is writing it in parallel — until it exists, test with a minimal copy you write to a temp path, not into lab/loop/). Secrets `zerosearch-token`, `subq-api`.
+   - `POST /loop/<id>/done`: build the Snap state (step definition, the entry, this cycle's log, the agent's task) and one noul per criterion (role_overrides applied). All pass -> record + advance; else return failed criteria.
+   - `POST /gate/experiment`, tasks with novelty (noul `novel` + choice `closest`), findings with `novel` + `wedge` + `closest`. Use `/gate` answers' probabilities in responses so the UI can show them.
+   - stream + messages endpoints (append-only, monotonically increasing `seq` per agent).
+3. `lab/zs/zs` (stdlib python3 entry, auto-discovers `cmd_*.py` with `register(subparsers)`, shared helpers in `lab/zs/zslib.py`: config load, `hub(method, path, body)`), and your cmd modules. Print the hub's JSON responses in a short human-readable form; on a failed step print each failed criterion.
+4. Test for real: `modal deploy lab/hub/app.py`, then exercise every route with curl/httpx from a throwaway Modal function or a local script that reads the token... NO: never read the token locally. Write a small `lab/hub/smoke.py` Modal app (`zslab-hub-smoke`, `modal run`) that has the `zerosearch-token` secret and calls the deployed hub: register an agent, complete steps with a good and a bad entry (show Snap rejecting the bad one), create a duplicate task (show it rejected), post a finding, gate an experiment.
+Write `lab/hub/STATUS.md` (include the hub URL). Reply DONE.
