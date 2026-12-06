@@ -8,7 +8,7 @@ executes (spawn / continue / steer / stop / kill / verify).
 
 A sub-agent's report ENDS its work: the agent is paused (sandbox and Pi session
 kept alive, idle) and the main agent decides what happens next. No goal checker,
-no supervisor review loop, no judge voting, no automatic verification queue, no
+no extra review loop, no judge voting, no automatic verification queue, no
 GA parent selection, no automatic slot backfill.
 """
 
@@ -34,6 +34,8 @@ PAUSE_TIMEOUT_SECONDS = 600
 # After aborting a reported agent, how long to wait for its turn to settle
 # before pausing it anyway (the settle record is then discarded).
 ABORT_GRACE_SECONDS = 90
+# Batched command acks are flushed as one message if no reports arrive in this time.
+ACK_FLUSH_SECONDS = 10 * 60
 
 MAIN_COMMAND_KINDS = ("main_spawn", "main_continue", "main_steer", "main_stop",
                       "main_kill", "main_verify")
@@ -44,7 +46,7 @@ DEDUPE_KEYS_LIMIT = 500
 REPORT_KINDS = ("report", "finding", "candidate_submitted", "candidate_rejected",
                 "verdict", "agent_finished", "agent_killed", "attention",
                 "budget_exceeded")
-SKIPPED_FINDING_KINDS = ("goal_check", "llm_429")
+SKIPPED_FINDING_KINDS = ("llm_429",)  # legacy event kind from the removed spend/LLM path
 ACTIVE_STATES = ("running", "paused")
 
 
@@ -90,6 +92,7 @@ class DirectorOrchestrator(core.Orchestrator):
         self._report_seen: set = set()
         self._report_since: str | None = None
         self._pending_to_main: list[str] = []
+        self._acks: list[tuple[float, str]] = []  # success notes, batched to main
         self._proc_started_at = time.time()
         self._last_main_spawn = 0.0
 
@@ -116,7 +119,7 @@ class DirectorOrchestrator(core.Orchestrator):
         return datetime.datetime.fromtimestamp(
             self.deadline, datetime.timezone.utc).isoformat()
 
-    def _start_supervisor(self, agent: core.Agent) -> None:
+    def _start_supervise(self, agent: core.Agent) -> None:
         """One supervise thread per agent; restarted on demand (continue)."""
         agent.supervised = True
 
@@ -127,7 +130,7 @@ class DirectorOrchestrator(core.Orchestrator):
                 agent.supervised = False
                 if getattr(agent, "resupervise", False):
                     agent.resupervise = False
-                    self._start_supervisor(agent)
+                    self._start_supervise(agent)
 
         thread = threading.Thread(target=target, daemon=True)
         thread.start()
@@ -143,13 +146,12 @@ class DirectorOrchestrator(core.Orchestrator):
         prompt = briefs.format_main_prompt(
             launch_id=self.launch_id, problem=self.problem,
             deadline=self._deadline_text(), population=self.population_size,
-            model_ids=self.model_ids, budget_cap=self.budget_cap,
-            global_budget_cap=self.global_budget_cap)
+            model_ids=self.model_ids)
         if restarted:
             prompt = (f"You were restarted. Read /runs/{self.launch_id}/main_notes.md "
                       f"and zs agents to recover state.\n\n" + prompt)
         agent = core.Agent(
-            agent_id=self._main_id(), island=-1, generation=0, prompt=prompt,
+            agent_id=self._main_id(), prompt=prompt,
             direction={"id": MAIN_SUFFIX, "title": "orchestrator", "brief": ""},
             skills=[], parent_id=None, hub=self.hub, model_id=MAIN_MODEL_ID,
             hub_url=self.hub_url, gateway_url=self.gateway_url, log=self.log,
@@ -161,10 +163,10 @@ class DirectorOrchestrator(core.Orchestrator):
             return None
         self.agents[agent.id] = agent
         self.hub.event("agent_spawned", agent_id=agent.id, payload={
-            "island": -1, "generation": 0, "direction": MAIN_SUFFIX, "skills": [],
-            "model": MAIN_MODEL_ID, "plateaued": False, "role": "main"})
+            "direction": MAIN_SUFFIX, "skills": [],
+            "model": MAIN_MODEL_ID, "role": "main"})
         self._persist_agents()
-        self._start_supervisor(agent)
+        self._start_supervise(agent)
         return agent
 
     def _ensure_main(self) -> None:
@@ -193,6 +195,27 @@ class DirectorOrchestrator(core.Orchestrator):
         while self._pending_to_main:
             self._reply_main(main, self._pending_to_main.pop(0))
         self._reply_main(main, text)
+
+    def _ack(self, text: str) -> None:
+        """A successful command: never its own SubQ turn, batched into the next
+        [Reports] footer (or flushed as one message when it gets stale)."""
+        self._acks.append((time.time(), text))
+        self.log(f"[{self._main_id()}] ack: {text}")
+
+    def _take_acks(self) -> str:
+        if not self._acks:
+            return ""
+        texts = [text for _, text in self._acks]
+        self._acks.clear()
+        return "[Actions] " + "; ".join(texts)
+
+    def _flush_stale_acks(self) -> None:
+        if not self._acks or time.time() - self._acks[0][0] < ACK_FLUSH_SECONDS:
+            return
+        main = self.main_agent()
+        if main is None or main.state != "running":
+            return
+        self._reply_main(main, self._take_acks() + "\n\n" + self._report_footer())
 
     # ---- per-agent records ----------------------------------------------
 
@@ -398,16 +421,16 @@ class DirectorOrchestrator(core.Orchestrator):
                 f"{len(self._paused_subagents())} paused). Stop or kill one, or continue "
                 f"a paused agent instead."))
             return
-        agent_id = self.new_agent_id(0, 1)
+        agent_id = self.new_agent_id()
         model = str(payload.get("model") or "")
         if model not in self.model_ids:
             model = self.model_ids[self.seq % len(self.model_ids)] if self.model_ids else ""
         direction = {"id": slug(title), "title": title, "brief": brief}
         prompt = briefs.format_subagent_prompt(
             agent_id=agent_id, direction=direction, problem=self.problem,
-            deadline=self._deadline_text(), budget_cap=self.budget_cap)
+            deadline=self._deadline_text())
         agent = core.Agent(
-            agent_id=agent_id, island=0, generation=1, prompt=prompt,
+            agent_id=agent_id, prompt=prompt,
             direction=direction, skills=[], parent_id=None, hub=self.hub,
             model_id=model, hub_url=self.hub_url, gateway_url=self.gateway_url,
             log=self.log, max_seconds=self.agent_max_seconds,
@@ -419,13 +442,10 @@ class DirectorOrchestrator(core.Orchestrator):
             return
         self.agents[agent.id] = agent
         self.hub.event("agent_spawned", agent_id=agent.id, parent_id=None, payload={
-            "island": 0, "generation": 1, "direction": direction["id"], "skills": [],
-            "model": model, "plateaued": False})
+            "direction": direction["id"], "skills": [], "model": model})
         self._persist_agents()
-        self._start_supervisor(agent)
-        self._reply_main(main, (
-            f"Spawned {agent_id} (model {model}) on '{title}'. It reports with "
-            f"`zs report`; findings arrive automatically."))
+        self._start_supervise(agent)
+        self._ack(f"Spawned {agent_id} (model {model}) on '{title}'")
 
     def _main_continue_command(self, main: core.Agent, payload: dict) -> None:
         agent_id = str(payload.get("agent_id") or "")
@@ -447,9 +467,9 @@ class DirectorOrchestrator(core.Orchestrator):
         if getattr(agent, "supervised", False):
             agent.resupervise = True  # the winding-down thread restarts supervision
         else:
-            self._start_supervisor(agent)
+            self._start_supervise(agent)
         self._persist_agents()
-        self._reply_main(main, f"Continued {agent_id}.")
+        self._ack(f"Continued {agent_id}")
 
     def _main_steer_command(self, main: core.Agent, payload: dict) -> None:
         agent_id = str(payload.get("agent_id") or "")
@@ -463,7 +483,7 @@ class DirectorOrchestrator(core.Orchestrator):
         agent.send({"cmd": "steer", "message": "[Orchestrator] " + message})
         self.hub.event("nudge", agent_id=agent.id,
                        payload={"by": "main_agent", "message": message[:300]})
-        self._reply_main(main, f"Steered {agent_id}.")
+        self._ack(f"Steered {agent_id}")
 
     def _main_stop_command(self, main: core.Agent, payload: dict) -> None:
         agent_id = str(payload.get("agent_id") or "")
@@ -477,7 +497,7 @@ class DirectorOrchestrator(core.Orchestrator):
             self._reply_main(main, f"Stop failed: {agent_id} is not active ({state}).")
             return
         self._stop_agent(agent, f"main agent: {reason}")
-        self._reply_main(main, f"Stopped {agent_id}: {reason}")
+        self._ack(f"Stopped {agent_id}: {reason}")
 
     def _main_kill_command(self, main: core.Agent, payload: dict) -> None:
         agent_id = str(payload.get("agent_id") or "")
@@ -490,7 +510,7 @@ class DirectorOrchestrator(core.Orchestrator):
             self._reply_main(main, f"Kill failed: no active agent {agent_id}.")
             return
         self._kill_agent(agent, f"main agent: {reason}")
-        self._reply_main(main, f"Killed {agent_id}: {reason}")
+        self._ack(f"Killed {agent_id}: {reason}")
 
     def _main_verify_command(self, main: core.Agent, payload: dict) -> None:
         agent_id = str(payload.get("agent_id") or "")
@@ -542,6 +562,9 @@ class DirectorOrchestrator(core.Orchestrator):
         """Paused agents + the choices the main agent has, and the run status."""
         paused = [a.id for a in self._paused_subagents()]
         lines = []
+        actions = self._take_acks()
+        if actions:
+            lines.append(actions)
         if paused:
             lines.append("[Paused] " + ", ".join(paused))
             lines.append("[Choices] zs continue --agent <id> --message <m> (keep its context) "
@@ -620,9 +643,9 @@ class DirectorOrchestrator(core.Orchestrator):
 
     def _launch_record(self) -> dict:
         return {
-            "deadline": self.deadline, "preflight": self.preflight,
+            "deadline": self.deadline,
             "global_budget_cap": self.global_budget_cap,
-            "population": self.population_size, "islands": self.n_islands,
+            "population": self.population_size,
             "model_ids": self.model_ids, "agent_max_seconds": self.agent_max_seconds,
             "budget_cap": self.budget_cap, "started_at": self.started_at,
             "mode": "director",
@@ -633,7 +656,7 @@ class DirectorOrchestrator(core.Orchestrator):
         for agent in adopted:
             if agent.state == "paused":
                 continue  # keep it paused: it waits for the main agent's decision
-            self._start_supervisor(agent)
+            self._start_supervise(agent)
         self.log(f"adopted {len(adopted)}/{len(self._resume_live)} live agents "
                  f"({len([a for a in adopted if a.state == 'paused'])} paused)")
 
@@ -651,6 +674,7 @@ class DirectorOrchestrator(core.Orchestrator):
         self._poll_operator_steer()
         self._execute_main_commands()
         self._forward_reports()
+        self._flush_stale_acks()
         return True
 
     def run(self) -> int:
@@ -670,8 +694,7 @@ class DirectorOrchestrator(core.Orchestrator):
             self.log("[dry-run] main prompt:\n" + briefs.format_main_prompt(
                 launch_id=self.launch_id, problem=self.problem,
                 deadline=self._deadline_text(), population=self.population_size,
-                model_ids=self.model_ids, budget_cap=self.budget_cap,
-                global_budget_cap=self.global_budget_cap))
+                model_ids=self.model_ids))
             return 0
         if self.hub.killswitch():
             self.log("killswitch ON — launch skipped")

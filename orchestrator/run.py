@@ -7,9 +7,10 @@
     uv run --with modal run.py stop                   # stop the app (all containers)
     uv run --with modal run.py ensure-infra           # create zerosearch-runs vol + token secret
 
-Options for start: --population N --islands N --model-id HOST --hub-url URL
-                   --gateway-url URL --deadline-epoch TS --budget-cap USD --dry-run
-                   --mode {ga,director}
+Options for start: --population N --model-id HOST --hub-url URL
+                   --gateway-url URL --deadline-epoch TS --dry-run
+                   (--mode/--islands/--preflight/--budget-cap are accepted but ignored:
+                   director is the only mode and no spend cap is enforced)
 On --resume, flags left at their defaults are rebuilt from hub state, the
 launch record and agent_spawned events; pass a flag to override.
 """
@@ -28,8 +29,6 @@ FUNCTION_NAME = "run_orchestrator"
 RUNS_VOLUME = "zerosearch-runs"
 TOKEN_SECRET = "zerosearch-token"
 DEFAULT_MODEL_ID = "stiven-martinez--ep-zerosearch-ds41-flash-server.us-west.modal.direct"
-# Kimi K3.1 Pro shared endpoint — main agent selection only, never in --model-ids.
-DEFAULT_ORCH_MODEL_ID = "stiven-martinez--ep-zerosearch-orch-kimi-server.us-west.modal.direct"
 DEFAULT_DEADLINE = "2026-12-06T11:00:00-08:00"
 
 
@@ -79,9 +78,9 @@ def resume_rebuild_local(config: dict) -> int:
         token_path = os.path.expanduser("~/.config/zerosearch/hub_token")
         if os.path.exists(token_path):
             os.environ["ZEROSEARCH_TOKEN"] = open(token_path).read().strip()
-    import core
+    import director
     import resume
-    orch = core.Orchestrator(config)
+    orch = director.DirectorOrchestrator(config)
     print(resume.reconstruct(orch))
     orch._log_adoption_plan()
     return 0
@@ -97,11 +96,8 @@ def start(args) -> int:
     config = {
         "launch_id": launch_id,
         "population": args.population,
-        "islands": args.islands,
         "model_id": args.model_id,
         "model_ids": model_ids or [args.model_id],
-        "checker_model_id": args.checker_model_id or (model_ids or [args.model_id])[0],
-        "orchestrator_model_id": args.orchestrator_model_id or DEFAULT_ORCH_MODEL_ID,
         "global_budget_cap": args.global_budget_cap,
         "hub_url": args.hub_url,
         "gateway_url": args.gateway_url,
@@ -109,8 +105,6 @@ def start(args) -> int:
         "agent_max_seconds": args.agent_max_seconds,
         "deadline_epoch": deadline,
         "dry_run": args.dry_run,
-        "preflight": args.preflight,
-        "mode": args.mode,
         "log_path": f"/runs/{launch_id}/orchestrator.log",
     }
     if args.resume:
@@ -120,19 +114,12 @@ def start(args) -> int:
         # Flags left at defaults are rebuilt from durable state, not trusted.
         config["_explicit"] = {
             "population": args.population != 2,
-            "islands": args.islands != 2,
             "model_ids": bool(model_ids),
             "agent_max_seconds": args.agent_max_seconds != 6 * 3600,
-            "budget_cap": args.budget_cap != 30.0,
-            "global_budget_cap": args.global_budget_cap != 150.0,
             "deadline_epoch": args.deadline_epoch is not None,
-            "checker_model_id": bool(args.checker_model_id),
-            "orchestrator_model_id": bool(args.orchestrator_model_id),
         }
-        for key, flag in (("population", "population"), ("islands", "islands"),
+        for key, flag in (("population", "population"),
                           ("agent_max_seconds", "agent_max_seconds"),
-                          ("budget_cap", "budget_cap"),
-                          ("global_budget_cap", "global_budget_cap"),
                           ("deadline_epoch", "deadline_epoch")):
             if not config["_explicit"][flag]:
                 config[key] = None
@@ -148,9 +135,6 @@ def start(args) -> int:
         return 1
     if not args.resume and deadline <= time.time():
         print("Start requires a future deadline.", file=sys.stderr)
-        return 1
-    if args.preflight and args.population != 2:
-        print("Preflight requires two agents.", file=sys.stderr)
         return 1
     import modal
 
@@ -206,35 +190,34 @@ def main() -> int:
     sub.add_parser("deploy")
     sub.add_parser("stop")
     p = sub.add_parser("start")
-    p.add_argument("--population", type=int, default=2)
-    p.add_argument("--islands", type=int, default=2)
+    p.add_argument("--population", type=int, default=2,
+                   help="max concurrent sub-agents (running + paused)")
+    p.add_argument("--islands", type=int, default=2, help="deprecated, ignored")
     p.add_argument("--model-id", default=DEFAULT_MODEL_ID)
     p.add_argument("--model-ids", default="",
                    help="comma list of endpoint hostnames to spread agents over")
-    p.add_argument("--checker-model-id", default="")
-    p.add_argument("--orchestrator-model-id", default="",
-                   help="endpoint hostname for main agent selection only (Kimi K3.1 Pro)")
+    p.add_argument("--checker-model-id", default="", help="deprecated, ignored")
+    p.add_argument("--orchestrator-model-id", default="", help="deprecated, ignored")
     p.add_argument("--global-budget-cap", type=float, default=150.0,
-                   help="killswitch + attention threshold for total gateway spend")
+                   help="informational only: no spend cap is enforced")
     p.add_argument("--hub-url", default=os.environ.get("ZS_HUB_URL", ""))
     p.add_argument("--gateway-url", default=os.environ.get("ZS_GATEWAY_URL", ""))
-    p.add_argument("--budget-cap", type=float, default=30.0)
+    p.add_argument("--budget-cap", type=float, default=30.0,
+                   help="informational only: no spend cap is enforced")
     p.add_argument("--agent-max-seconds", type=int, default=6 * 3600)
     p.add_argument("--deadline-epoch", type=float, default=None)
     p.add_argument("--dry-run", action="store_true")
-    p.add_argument("--preflight", action="store_true", help="two agents sharing one gateway L4 slot")
+    p.add_argument("--preflight", action="store_true", help="deprecated, ignored")
+    # Accepted but ignored: director is the only mode, so old commands still parse.
+    p.add_argument("--mode", default=None,
+                   help="deprecated, ignored: director is the only mode")
     p.add_argument("--resume", default="", metavar="LAUNCH_ID",
                    help="restart on an existing launch: rebuild state from hub+volume, "
                         "adopt live agent sandboxes (flags at defaults are reconstructed)")
-    p.add_argument("--mode", choices=["ga", "director"], default="ga",
-                   help="orchestrator mode: 'ga' (population loop) or 'director' "
-                        "(a main agent directs the population; it has no automatic "
-                        "verification/supervisor/backfill)")
     s = sub.add_parser("steer", help="steer a live agent or the main agent: "
-                                   "run.py steer --target <agent_id|all|0|1|2|a0|island:1|main> --message '...'")
+                                   "run.py steer --target <agent_id|all|main> --message '...'")
     s.add_argument("--target", required=True,
-                   help="agent_id, 'all', an island (0/1/2, a0, island:1), or 'main' "
-                        "(appends to the main agent's next selection prompt)")
+                   help="agent_id, 'all', or 'main' (appends to the main agent's next prompt)")
     s.add_argument("--message", required=True)
     s.add_argument("--hub-url", default=os.environ.get("ZS_HUB_URL", ""))
 

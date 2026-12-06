@@ -2,10 +2,11 @@
 
 `run.py start --resume <launch_id>` restarts the population loop on the SAME
 launch id. State is rebuilt from hub events + the zerosearch-hub-state Dict +
-/runs/<launch>/agents.json (written by this code on every spawn/adopt/retire).
-Live agent sandboxes are re-adopted: identity via /etc/zs.json, stale procs
-cleared, driver.py re-launched with `pi --session <path>` so the agent resumes
-its session with full history.
+/runs/<launch>/agents.json (written by this code on every spawn/adopt/pause/
+retire). Live agent sandboxes are re-adopted: identity via /etc/zs.json, stale
+procs cleared, driver.py re-launched with `pi --session <path>` so the agent
+resumes its session with full history. Paused agents are adopted without a
+prompt and stay paused until the main agent continues or stops them.
 """
 
 import json
@@ -16,16 +17,12 @@ from pathlib import Path
 
 import modal
 
-import briefs  # noqa: E402  (orchestrator dir is already on sys.path)
-import ga  # noqa: E402
 import pi_sandbox  # noqa: E402  (sandbox dir added by core.py)
 
 RUNS_DIR = Path("/runs")
 STATE_DICT_NAME = "zerosearch-hub-state"
 AGENTS_SNAPSHOT = "agents.json"
 AGENT_SEQ_RE = re.compile(r"-(\d{3})$")
-SEED_SUFFIX = "+seed"
-POP_RE = re.compile(r"pop=(\d+)\s+islands=(\d+)")
 SESSIONS_LS = ("ls -t /root/.pi/agent/sessions/*/*.jsonl "
                "/root/.pi/agent/sessions/*.jsonl 2>/dev/null | head -1")
 # Kill the driver FIRST (SIGTERM; its own shutdown path terminates pi), give
@@ -52,30 +49,23 @@ RESUME_PROMPT = (
 
 
 def _parse_t(value) -> float | None:
-    """Event timestamps are ISO strings; meta timestamps are already floats."""
+    """Event timestamps are ISO strings (hub writes +00:00, zs writes Z)."""
     if isinstance(value, (int, float)):
         return float(value)
     try:
-        return time.mktime(time.strptime(str(value), "%Y-%m-%dT%H:%M:%S.%fZ"))
+        import datetime
+
+        parsed = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except (ValueError, TypeError):
-        try:
-            return time.mktime(time.strptime(str(value), "%Y-%m-%dT%H:%M:%SZ"))
-        except (ValueError, TypeError):
-            return None
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.timestamp()
 
 
 def direction_for_resume(dir_id: str) -> dict:
-    """Rebuild a full direction dict from the id stored on agent_spawned events."""
-    base = dir_id[:-len(SEED_SUFFIX)] if dir_id.endswith(SEED_SUFFIX) else dir_id
-    for d in briefs.DIRECTIONS:
-        if d["id"] == base:
-            return {"id": dir_id, "title": d["title"], "brief": d["brief"]}
-    if dir_id.startswith("exploit-"):
-        return {"id": dir_id, "title": f"Improve on {dir_id[len('exploit-'):]}",
-                "brief": ("A parent lineage was picked as promising. Extend its "
-                          "mechanism; do not re-run it unchanged.")}
-    return {"id": dir_id or "resumed", "title": dir_id or "resumed",
-            "brief": f"Continue the resumed line of research ({dir_id or 'unknown'})."}
+    """Minimal direction dict for an adopted agent (director mode only uses the id)."""
+    return {"id": dir_id or "resumed", "title": dir_id or "resumed", "brief": ""}
 
 
 # --------------------------------------------------------------- snapshot ----
@@ -91,24 +81,19 @@ def save_snapshot(orch) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         data = {
             "launch_id": orch.launch_id, "saved_at": time.time(),
-            "seq": orch.seq, "seed_cursor": orch.seed_cursor,
-            "used_directions": sorted(orch.used_directions),
+            "seq": orch.seq,
             "started_at": orch.started_at,
             # Main-agent commands / reports already handled: a resumed process
             # must never execute them twice (spawn floods, duplicate replies).
             "dedupe": orch.dedupe_state() if hasattr(orch, "dedupe_state") else {},
             "config": {
-                "population": orch.population_size, "islands": orch.n_islands,
-                "model_ids": orch.model_ids, "checker_model_id": orch.checker_model_id,
-                "orchestrator_model_id": orch.orchestrator_model_id,
-                "budget_cap": orch.budget_cap,
-                "global_budget_cap": orch.global_budget_cap,
+                "population": orch.population_size,
+                "model_ids": orch.model_ids,
                 "agent_max_seconds": orch.agent_max_seconds,
                 "deadline_epoch": orch.deadline,
             },
             "agents": {
                 a.id: {
-                    "island": a.island, "generation": a.generation,
                     "parent_id": a.parent_id, "skills": a.skills,
                     "model_id": a.model_id, "sandbox_id": a.sandbox_id,
                     "session_id": a.session_id, "state": a.state,
@@ -149,13 +134,11 @@ def reconstruct(orch) -> str:
 
     events = orch.hub.events(limit=0)
     spawned: dict[str, dict] = {}
-    first_t, last_promoted_t = None, None
+    first_t = None
     for ev in sorted(events, key=lambda e: str(e.get("t") or "")):
         t = _parse_t(ev.get("t"))
         if t and (first_t is None or t < first_t):
             first_t = t
-        if ev.get("kind") == "promoted" and t:
-            last_promoted_t = t
         aid = str(ev.get("agent_id") or "")
         if not aid.startswith(prefix):
             continue
@@ -165,10 +148,8 @@ def reconstruct(orch) -> str:
             if m:
                 orch.seq = max(orch.seq, int(m.group(1)))
             spawned[aid] = {
-                "id": aid, "island": int(p.get("island", 0)),
-                "generation": int(p.get("generation", 0)),
+                "id": aid,
                 "direction_id": str(p.get("direction") or ""),
-                "skills": p.get("skills") or [],
                 "model_id": str(p.get("model") or ""),
                 "parent_id": ev.get("parent_id"),
                 "started_at": t or time.time(),
@@ -176,52 +157,45 @@ def reconstruct(orch) -> str:
                 "sandbox_id": "", "session_id": "",
                 "state": "running", "turns": 0, "nudges": 0,
             }
-            if p.get("direction"):
-                orch.used_directions.add(p["direction"])
-            if str(p.get("direction", "")).endswith(SEED_SUFFIX):
-                isl = int(p.get("island", 0))
-                orch.seed_cursor[isl] = orch.seed_cursor.get(isl, 0) + 1
         elif kind in ("agent_finished", "agent_killed") and aid in spawned:
             spawned[aid]["state"] = "terminal"
 
-    # Snapshot wins for per-agent liveness data (sandbox/session ids, turns).
+    # Snapshot wins for per-agent liveness data (sandbox/session ids, turns,
+    # paused state).
     for aid, meta in snap_agents.items():
-        if aid in spawned:
-            spawned[aid].update({k: meta.get(k) for k in
-                                 ("sandbox_id", "session_id", "turns", "nudges",
-                                  "started_at", "max_seconds")
-                                 if meta.get(k) not in (None, "")})
-            if meta.get("state") in ("done", "killed", "error", "stopped"):
-                spawned[aid]["state"] = "terminal"
-            elif meta.get("state") == "paused":
-                # Paused agents are still alive and waiting for a decision: adopt
-                # them without prompting, and keep them paused.
-                spawned[aid]["state"] = "paused"
+        # The snapshot is the primary source: it still rebuilds an agent when
+        # the hub events are pruned or unavailable.
+        spawned.setdefault(aid, {
+            "id": aid, "direction_id": meta.get("direction_id") or "",
+            "model_id": meta.get("model_id") or "",
+            "parent_id": meta.get("parent_id"),
+            "started_at": float(meta.get("started_at") or time.time()),
+            "max_seconds": int(meta.get("max_seconds") or orch.agent_max_seconds),
+            "sandbox_id": "", "session_id": "",
+            "state": "running", "turns": 0, "nudges": 0,
+        })
+        spawned[aid].update({k: meta.get(k) for k in
+                             ("sandbox_id", "session_id", "turns", "nudges",
+                              "started_at", "max_seconds")
+                             if meta.get(k) not in (None, "")})
+        if meta.get("state") in ("done", "killed", "error", "stopped"):
+            spawned[aid]["state"] = "terminal"
+        elif meta.get("state") == "paused":
+            # Still alive, waiting for the main agent's decision.
+            spawned[aid]["state"] = "paused"
 
-    # Config: snapshot > hub launch record > log parse > events inference.
+    # Config: snapshot > launch record > defaults.
     try:
         st = modal.Dict.from_name(STATE_DICT_NAME)
         launch_rec = st.get(f"launch:{lid}") or {}
-        cap_usd = st.get("budget_cap_usd")
     except Exception:
-        launch_rec, cap_usd = {}, None
-    pop_islands = _pop_islands_from_log(orch)
+        launch_rec = {}
     if not explicit.get("population"):
         orch.population_size = int(snap_cfg.get("population")
-                                   or (pop_islands or (0, 0))[0] or len(spawned) or 2)
-    if not explicit.get("islands"):
-        orch.n_islands = int(snap_cfg.get("islands")
-                             or (pop_islands or (0, 0))[1]
-                             or (max(m["island"] for m in spawned.values()) + 1
-                                 if spawned else 1))
+                                   or launch_rec.get("population")
+                                   or orch.population_size)
     if not explicit.get("deadline_epoch"):
         orch.deadline = float(launch_rec.get("deadline") or orch.deadline)
-    if not explicit.get("budget_cap"):
-        orch.budget_cap = float(cap_usd or snap_cfg.get("budget_cap") or orch.budget_cap)
-    if not explicit.get("global_budget_cap"):
-        orch.global_budget_cap = float(launch_rec.get("global_budget_cap")
-                                       or snap_cfg.get("global_budget_cap")
-                                       or orch.global_budget_cap)
     if not explicit.get("agent_max_seconds"):
         orch.agent_max_seconds = int(
             snap_cfg.get("agent_max_seconds") or orch.agent_max_seconds)
@@ -235,70 +209,25 @@ def reconstruct(orch) -> str:
                     seen.add(mid)
                     ids.append(mid)
         orch.model_ids = snap_cfg.get("model_ids") or ids or orch.model_ids
-    if not explicit.get("checker_model_id"):
-        orch.checker_model_id = (snap_cfg.get("checker_model_id")
-                                 or orch.model_ids[0] if orch.model_ids
-                                 else orch.checker_model_id)
-    if not explicit.get("orchestrator_model_id"):
-        orch.orchestrator_model_id = (snap_cfg.get("orchestrator_model_id")
-                                      or _orch_model_from_events(events)
-                                      or orch.orchestrator_model_id)
 
     orch.started_at = float(snap.get("started_at") or first_t or orch.started_at)
-    for sid_dir in snap.get("used_directions") or []:
-        orch.used_directions.add(sid_dir)
-    for k, v in (snap.get("seed_cursor") or {}).items():
-        orch.seed_cursor[int(k)] = max(orch.seed_cursor.get(int(k), 0), int(v))
     if snap.get("seq"):
         orch.seq = max(orch.seq, int(snap["seq"]))
-    orch._island_cycle = len(spawned)
-
-    # Plateau state from leaderboard + last promotion.
-    ratings = []
-    try:
-        ratings = [ga.rating(c) for c in orch.hub.leaderboard()]
-    except Exception:
-        pass
-    orch.plateau.best = max(ratings) if ratings else float("-inf")
-    orch.plateau.best_since = last_promoted_t or orch.started_at
 
     live = [m for m in spawned.values() if m["state"] in ("running", "paused")]
     for m in live:
         m["direction"] = direction_for_resume(m["direction_id"])
     orch._resume_live = live
-    orch._resume_terminal = [m for m in spawned.values() if m["state"] != "running"]
+    orch._resume_terminal = [m for m in spawned.values() if m["state"] == "terminal"]
 
-    srcs = []
-    if snap:
-        srcs.append("agents.json")
-    srcs.append(f"{len(events)} events")
-    if launch_rec:
-        srcs.append("launch record")
     return (
-        f"resume {lid}: {len(spawned)} agents ({len(live)} live, "
-        f"{len(orch._resume_terminal)} terminal), islands={orch.n_islands} "
-        f"pop={orch.population_size} seq={orch.seq} dirs={len(orch.used_directions)} "
-        f"seed_cursor={orch.seed_cursor} started={time.strftime('%H:%MZ', time.gmtime(orch.started_at))} "
+        f"resume {lid}: {len(spawned)} agents ({len(live)} live "
+        f"[{len([m for m in live if m['state'] == 'paused'])} paused], "
+        f"{len(orch._resume_terminal)} terminal), pop={orch.population_size} "
+        f"seq={orch.seq} started={time.strftime('%H:%MZ', time.gmtime(orch.started_at))} "
         f"deadline={time.strftime('%H:%MZ', time.gmtime(orch.deadline))} "
-        f"caps=${orch.budget_cap:.0f}/${orch.global_budget_cap:.0f} "
-        f"models={len(orch.model_ids)} sources=[{', '.join(srcs)}]"
+        f"models={len(orch.model_ids)} sources=[agents.json, {len(events)} events, launch record]"
     )
-
-
-def _pop_islands_from_log(orch) -> tuple[int, int] | None:
-    try:
-        with open(RUNS_DIR / orch.launch_id / "orchestrator.log") as fh:
-            match = POP_RE.search(fh.read(2000))
-        return (int(match.group(1)), int(match.group(2))) if match else None
-    except OSError:
-        return None
-
-
-def _orch_model_from_events(events: list) -> str:
-    for ev in reversed(events):
-        if ev.get("kind") == "selection" and (ev.get("payload") or {}).get("model"):
-            return str(ev["payload"]["model"])
-    return ""
 
 
 # --------------------------------------------------------------- adoption ----
@@ -334,7 +263,7 @@ def _sandbox_index() -> dict[str, dict]:
 
 
 def adopt_all(orch) -> list:
-    """Re-attach every still-running agent. Returns adopted Agent objects."""
+    """Re-attach every still-running (or paused) agent. Returns adopted Agent objects."""
     live = orch._resume_live
     if not live:
         return []
@@ -369,10 +298,10 @@ def adopt_all(orch) -> list:
 def _adopt_one(orch, meta: dict):
     from core import Agent  # late import: resume is imported by core
     agent = Agent(
-        agent_id=meta["id"], island=meta["island"], generation=meta["generation"],
-        prompt="", direction=meta["direction"], skills=meta["skills"],
-        parent_id=meta.get("parent_id"), hub=orch.hub, model_id=meta["model_id"],
-        hub_url=orch.hub_url, gateway_url=orch.gateway_url, log=orch.log,
+        agent_id=meta["id"], prompt="", direction=meta["direction"],
+        skills=meta["skills"], parent_id=meta.get("parent_id"), hub=orch.hub,
+        model_id=meta["model_id"], hub_url=orch.hub_url,
+        gateway_url=orch.gateway_url, log=orch.log,
         max_seconds=meta["max_seconds"], launch_id=orch.launch_id,
     )
     agent.started_at = meta["started_at"]

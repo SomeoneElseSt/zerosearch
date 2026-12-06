@@ -1,14 +1,16 @@
-"""Orchestrator core: per-agent sandbox supervision + the population loop.
+"""Orchestrator core: agent sandbox plumbing + shared orchestrator infrastructure.
 
 Runs inside the deployed Modal function. One thread per agent supervises a Pi
 sandbox through the bidirectional driver protocol (orchestrator/driver.py).
+
+The only orchestrator mode is director (orchestrator/director.py): a main Pi
+agent directs a population of sub-agents. This module keeps the parts every
+mode needs: the Agent sandbox client, hub events, lease/handoff, persistence
+and the per-agent supervision loop.
 """
 
-import datetime
 import json
 import queue
-import random
-import re
 import sys
 import threading
 import time
@@ -16,7 +18,6 @@ import uuid
 from pathlib import Path
 
 import modal
-from modal.exception import InvalidError, NotFoundError
 
 REPO_DIR = Path("/opt/zs_repo")
 SANDBOX_DIR = REPO_DIR / "sandbox"
@@ -26,13 +27,7 @@ SKILLS_DIR = REPO_DIR / "skills"
 sys.path.insert(0, str(SANDBOX_DIR))
 import pi_sandbox  # noqa: E402
 
-import briefs  # noqa: E402
-import ga  # noqa: E402
-import llm  # noqa: E402
 import resume  # noqa: E402
-import seeds  # noqa: E402
-import skills_gen  # noqa: E402
-import supervisor  # noqa: E402
 from hub_client import Hub  # noqa: E402
 
 AGENT_IMAGE_DIR = "/opt/pi"
@@ -49,19 +44,9 @@ IDLE_KILL_SECONDS = 10 * 60
 TURN_SOFT_CAP_SECONDS = 45 * 60
 PROGRESS_SECONDS = 4 * 60
 MAX_NUDGES = 2
-MAX_TURNS = 40
 KILLSWITCH_POLL_SECONDS = 30
 HANDOFF_WAIT_SECONDS = 90  # 2 lease-poll cycles + yield drain margin
 YIELD_DRAIN_SECONDS = 15
-SUBMIT_SOFT_FRAC = 0.5   # of agent lifetime: "build the submission now"
-SUBMIT_HARD_FRAC = 0.8   # of agent lifetime: "submit best run, even rough"
-SUBMIT_SOFT_MSG = ("Half your time is gone and you haven't submitted yet — build your "
-                   "end-to-end submission now: pick your strongest experiment, get "
-                   "out/cameras.json (>=30% registered) + splat + method.md + summary.md "
-                   "through a gateway run, then `zs submit --exp-id <id>`.")
-SUBMIT_HARD_MSG = ("Time is almost up — submit your best run now, even rough: "
-                   "`zs submit --exp-id <your best>`. A rough candidate beats none; "
-                   "an agent that never submits is not finished.")
 MAIN_STEER_TARGETS = {"main", "orchestrator", "coordinator", "director"}
 SANDBOX_TIMEOUT_SECONDS = 12 * 3600
 
@@ -73,14 +58,11 @@ def iso_now() -> str:
 class Agent:
     """One Pi agent in a Modal Sandbox, driven through orchestrator/driver.py."""
 
-    def __init__(self, agent_id: str, island: int, generation: int,
-                 prompt: str, direction: dict, skills: list[str],
-                 parent_id: str | None, hub: Hub, model_id: str,
-                 hub_url: str, gateway_url: str, log, max_seconds: int,
-                 launch_id: str = ""):
+    def __init__(self, agent_id: str, prompt: str, direction: dict,
+                 skills: list[str], parent_id: str | None, hub: Hub,
+                 model_id: str, hub_url: str, gateway_url: str, log,
+                 max_seconds: int, launch_id: str = ""):
         self.id = agent_id
-        self.island = island
-        self.generation = generation
         self.prompt = prompt
         self.direction = direction
         self.skills = skills
@@ -103,9 +85,6 @@ class Agent:
         self.last_wd_check = 0.0
         self.last_progress_t = 0.0
         self.turn_started_t = time.time()
-        self.submit_soft_steered = False
-        self.submit_hard_steered = False
-        self.lifetime_seconds = max_seconds  # adopt() extends it to elapsed+remaining
         self.wrap_nudged = False
         self.turns = 0
         self.nudges = 0
@@ -181,8 +160,6 @@ class Agent:
         for name in self.skills:
             skill_dir = SKILLS_DIR / name
             if not skill_dir.is_dir():
-                skill_dir = skills_gen.generated_dir(name)
-            if not skill_dir.is_dir():
                 continue
             for local_file in skill_dir.rglob("*"):
                 if local_file.is_file():
@@ -237,9 +214,7 @@ class Agent:
             if not session:
                 _, sess_out, _ = pi_sandbox.run(self.sandbox, resume.SESSIONS_LS)
                 session = (sess_out or "").strip()
-            elapsed = time.time() - self.started_at
             self.max_seconds = max(120, int(self.max_seconds))
-            self.lifetime_seconds = int(elapsed) + self.max_seconds
             self._launch_driver(session=session)
         except Exception as error:
             self.state = "error"
@@ -330,53 +305,40 @@ class Agent:
 
 
 class Orchestrator:
+    """Shared orchestrator state: hub, lease, persistence, supervision."""
+
     def __init__(self, config: dict):
         self.resume_id = config.get("resume_launch_id") or ""
         self._explicit = config.get("_explicit") or {}
         self.population_size = config.get("population") or 2
-        self.n_islands = config.get("islands") or 2
-        # Model pool: spread agents across shared endpoints — 429 limits are per
-        # model per workspace. First entry is the goal-checker model.
+        # Model pool: spread agents across shared endpoints.
         self.model_ids = config.get("model_ids") or (
             [config["model_id"]] if config.get("model_id") else [])
-        self.checker_model_id = config.get("checker_model_id") or (
-            self.model_ids[0] if self.model_ids else "")
-        # Giga-brain for main agent selection only — never in the agents' rotation.
-        self.orchestrator_model_id = config.get(
-            "orchestrator_model_id") or self.checker_model_id
+        # No enforcement any more (spend caps removed); kept for hub display
+        # and so old launch records / commands keep working.
+        self.budget_cap = float(config.get("budget_cap") or 30.0)
         self.global_budget_cap = float(config.get("global_budget_cap") or 150.0)
         self.hub_url = config.get("hub_url", "")
         self.gateway_url = config.get("gateway_url", "")
-        self.budget_cap = float(config.get("budget_cap") or 30.0)
         self.agent_max_seconds = int(config.get("agent_max_seconds") or 6 * 3600)
-        self.deadline = float(config.get("deadline_epoch") or ga.deadline_epoch())
+        self.deadline = float(config.get("deadline_epoch") or 0.0)
         self.started_at = time.time()
         self.launch_id = config.get("launch_id") or uuid.uuid4().hex
         self.dry_run = bool(config.get("dry_run", False))
-        self.preflight = bool(config.get("preflight", False))
         self._superseded = False
         self.lease_token = ""
         self._state_dict = None
-        self._island_cycle = 0
         self._resume_live: list[dict] = []
         self._resume_terminal: list[dict] = []
         self._steer_seen: set = set()
         self._steer_init = False
-        self._submitted: dict[str, list[str]] = {}  # agent_id -> exp_ids submitted
+        self._attention_seen: dict[str, float] = {}
         self._main_steer: list[str] = []          # operator notes for the main agent
         self._prev_lease_token = ""
 
         self.hub = Hub(self.hub_url, __import__("os").environ.get("ZEROSEARCH_TOKEN", ""))
-        self.rng = random.Random(config.get("seed", time.time()))
-        self.plateau = ga.PlateauTracker()
         self.agents: dict[str, Agent] = {}
-        self.used_directions: set[str] = set()
-        self._attention_seen: dict[str, float] = {}
-        self.spawn_fail_streak = 0
         self.seq = 0
-        self.seed_ideas, self.seed_notes = seeds.load(ORCH_DIR / "SEED_IDEAS.md")
-        self.seed_cursor: dict[int, int] = {}
-        llm.set_log_path(str(RUNS_DIR / self.launch_id / "orchestrator_llm.jsonl"))
         self.problem = (REPO_DIR / "PROBLEM.md").read_text() if (REPO_DIR / "PROBLEM.md").exists() else ""
         self.log_path = Path(config.get("log_path", "/tmp/orchestrator.log"))
         self._tee_stdio()
@@ -421,316 +383,30 @@ class Orchestrator:
         except Exception:
             pass
 
-    # ---- attention events (things only Steve can fix) --------------------
+    # ---- attention events (things only a human can fix) -------------------
 
     def _attention(self, source: str, severity: str, message: str, fix: str) -> None:
         """Deduped `attention` hub event: same source+message <=1 per 30 min."""
+        seen = self._attention_seen
         key = f"{source}|{message[:120]}"
-        if time.time() - self._attention_seen.get(key, 0) < 30 * 60:
+        if time.time() - seen.get(key, 0) < 30 * 60:
             return
-        self._attention_seen[key] = time.time()
+        seen[key] = time.time()
         self.log(f"ATTENTION [{severity}] {source}: {message[:200]}")
         self.hub.event("attention", payload={
             "source": source, "severity": severity,
             "message": message[:500], "fix": fix})
 
-    def _dispatch_verification(self) -> None:
-        status, response = self.hub._request("/verification/claim", "POST", {"launch_id": self.launch_id})
-        job = response.get("job") if status == 200 else None
-        if not job:
-            return
-        exp = job["exp_id"]
-        update = {"attempt": job["attempts"]}
-        verifier = modal.Function.from_name("zerosearch-verifier", "verify")
-        try:
-            verifier.hydrate()
-        except Exception as error:
-            update["retryable"] = True
-            self.log(f"verification lookup for {exp} failed: {type(error).__name__}")
-            self.hub._request(f"/verification/{exp}", "POST", update)
-            return
-        try:
-            call = verifier.spawn(job["agent_id"], exp)
-            update["call_id"] = call.object_id
-            self.log(f"queued verification for {exp}: {call.object_id}")
-        except Exception as error:
-            # A lost response can mean Modal accepted the input. Only retry
-            # rejections that establish the dispatch never happened.
-            update["retryable"] = isinstance(error, (InvalidError, NotFoundError))
-            self.log(f"verification dispatch attempt {job['attempts']} for {exp} failed: {type(error).__name__}")
-        self.hub._request(f"/verification/{exp}", "POST", update)
-
     # ---- spawning -------------------------------------------------------
 
-    def new_agent_id(self, island: int, generation: int) -> str:
+    def new_agent_id(self) -> str:
         self.seq += 1
-        return f"{self.launch_id}-a{island}-g{generation}-{self.seq:03d}"
-
-    def compose_spawn(self, island: int) -> dict:
-        """Decide the next agent's genetics: explore direction vs exploit parent."""
-        leaderboard = [c for c in ([] if self.dry_run else self.hub.leaderboard())
-                       if self._research_entry(c.get("agent_id"), c.get("exp_id") or c.get("id"))]
-        plateaued = self.plateau.update(leaderboard)
-        explore_p = ga.annealed_explore(time.time(), self.started_at, self.deadline)
-        # Exploit can start before the first verdict: submissions, finished
-        # experiments and findings are pickable evidence too.
-        exploring = self.preflight or self.rng.random() < explore_p \
-            or not (leaderboard or self._has_evidence())
-
-        parent = None
-        crossover = None
-        generation = 0
-        if exploring:
-            direction = briefs.pick_direction(self.rng, self.used_directions)
-            seed = None if self.preflight else seeds.next_idea(
-                self.seed_ideas, island, self.seed_cursor)
-            if seed:
-                direction = {**direction, "id": f"{direction['id']}+seed"}
-                direction["brief"] += (
-                    "\n\nYour starting hypothesis for generation 0 (test it "
-                    "honestly; abandon it if the evidence says so):\n- " + seed)
-        else:
-            parent = self._select_parent(leaderboard, island)
-            if parent is None:
-                direction = briefs.pick_direction(self.rng, self.used_directions)
-                exploring = True
-            else:
-                parent_id = parent.get("agent_id", "unknown")
-                parent_exp = parent.get("exp_id") or parent.get("id")
-                method = self._read_method(parent_id, parent_exp)
-                direction = {
-                    "id": f"exploit-{parent_exp}",
-                    "title": f"Improve on {parent_id}/{parent_exp} (rating {ga.rating(parent):.2f})",
-                    "brief": (
-                        "A parent lineage was picked as promising. Extend its mechanism; "
-                        "do not re-run it unchanged. Parent method.md follows:\n\n" + method[:8000]
-                    ),
-                }
-                generation = self._generation_of(parent_id) + 1
-                second = ga.pick_second_parent(leaderboard, parent, island, self.rng)
-                if second and self.rng.random() < 0.4:
-                    crossover = {
-                        "parent_a": f"{parent.get('agent_id')}/{parent_exp}",
-                        "method_a": method[:3000],
-                        "parent_b": f"{second.get('agent_id')}/{second.get('exp_id') or second.get('id')}",
-                        "method_b": self._read_method(
-                            second.get("agent_id", ""), second.get("exp_id") or second.get("id"))[:3000],
-                    }
-        skills = ga.pick_skills(self.rng, plateaued,
-                                generated=skills_gen.generated_names())
-        agent_id = self.new_agent_id(island, generation)
-        model_id = self.model_ids[self.seq % len(self.model_ids)]
-        prompt = briefs.format_prompt(
-            agent_id=agent_id, island=island, generation=generation,
-            direction=direction, skills=skills, problem=self.problem,
-            deadline=datetime.datetime.fromtimestamp(self.deadline, datetime.timezone.utc).isoformat(),
-            budget_cap=self.budget_cap,
-            crossover=crossover,
-        )
-        if self.preflight:
-            prompt += ("\nThis launch lasts only 20 minutes. Run a proven fast pipeline on one dev tile "
-                       "first. Submit your best eligible candidate promptly after measuring coverage. "
-                       "Use a single L4 and release it between iterations.\n")
-        self.used_directions.add(direction["id"])
-        return {
-            "agent_id": agent_id, "island": island, "generation": generation,
-            "direction": direction, "skills": skills, "prompt": prompt,
-            "parent_id": (parent or {}).get("agent_id") if parent else None,
-            "plateaued": plateaued, "exploring": exploring, "model_id": model_id,
-        }
-
-    @staticmethod
-    def _generation_of(agent_id: str) -> int:
-        match = re.search(r"-g(\d+)-", agent_id or "")
-        return int(match.group(1)) if match else 0
-
-    @staticmethod
-    def _research_entry(agent_id: str | None, exp_id: str | None) -> bool:
-        return bool(agent_id and exp_id) and not any(
-            re.search(r"(?:^|[-_])(?:e2e|smoke)(?:$|[-_])", value, re.IGNORECASE)
-            for value in (agent_id, exp_id)
-        )
-
-    def _has_evidence(self) -> bool:
-        """Any pickable lineage evidence: submissions, finished runs, findings."""
-        if self._submitted:
-            return True
-        try:
-            return bool(self.hub.events(kind="experiment_finished", limit=5)
-                        or self.hub.events(kind="finding", limit=5))
-        except Exception:
-            return False
-
-    def _evidence_candidates(self, findings: list) -> list[dict]:
-        """Synthesize pickable lineages from pre-verdict evidence so the main
-        agent can exploit before the first verdict lands."""
-        cands: dict[str, dict] = {}
-        for aid, exps in self._submitted.items():
-            for exp in exps:
-                cands[exp] = {"exp_id": exp, "agent_id": aid, "submitted": True}
-        try:
-            for ev in self.hub.events(kind="experiment_finished", limit=60):
-                p = ev.get("payload") or {}
-                exp, aid = p.get("exp_id"), ev.get("agent_id")
-                if exp and aid and p.get("status") == "ok":
-                    cands.setdefault(exp, {"exp_id": exp, "agent_id": aid, "status": "ok"})
-        except Exception:
-            pass
-        for ev in findings:
-            p = ev.get("payload") or {}
-            exp, aid = p.get("exp_id"), ev.get("agent_id")
-            if exp and aid:
-                cands.setdefault(exp, {"exp_id": exp, "agent_id": aid, "status": "finding"})
-        return list(cands.values())[:25]
-
-    def _main_agent_notes(self) -> str:
-        """Drain queued operator steer into a notes block for the main agent."""
-        if not self._main_steer:
-            return ""
-        notes = "Operator direction (steered by the human operator):\n" + \
-            "\n".join(f"- {m}" for m in self._main_steer)
-        self._main_steer.clear()
-        return notes
-
-    def _select_parent(self, leaderboard: list, island: int) -> dict | None:
-        """Main agent selection: LLM reads recent finding summaries + verdicts and picks the
-        most promising lineage — failed verdicts included. Softmax is the fallback."""
-        candidates = [c for c in leaderboard if c.get("exp_id") or c.get("id")]
-        findings = [ev for ev in self.hub.events(kind="finding", limit=40)
-                    if self._research_entry(ev.get("agent_id"), (ev.get("payload") or {}).get("exp_id"))]
-        if not candidates:
-            candidates = self._evidence_candidates(findings)
-        if not candidates:
-            return None
-        submissions = {
-            "submitted": {aid: exps for aid, exps in self._submitted.items()},
-            "not_submitted": sorted(set(self.agents) - set(self._submitted)),
-        }
-        notes = self.seed_notes
-        operator_notes = self._main_agent_notes()
-        if operator_notes:
-            notes += "\n\n" + operator_notes
-        pick = None
-        used_model = self.orchestrator_model_id
-        if findings or candidates:
-            pick = llm.pick_promising(
-                self.orchestrator_model_id, findings, candidates,
-                reasoning_effort="high", extra_notes=notes,
-                submissions=submissions,
-                on_429=lambda n, recovered: self.hub.event(
-                    "finding", agent_id="orchestrator",
-                    payload={"kind": "llm_429", "model": self.orchestrator_model_id,
-                             "count": n, "recovered": recovered}),
-                on_attention=self._attention)
-            if pick is None:
-                # Giga-brain unreachable -> same failover the agents get.
-                used_model = llm.SUBQ_MODEL_ID
-                self.log("main agent selection: orchestrator model failed; failing over to SubQ")
-                self.hub.event("provider_switch", payload={
-                    "from": self.orchestrator_model_id, "to": llm.SUBQ_MODEL_ID,
-                    "reason": "orchestrator model call failed", "turn": -1})
-                pick = llm.pick_promising(
-                    llm.SUBQ_MODEL_ID, findings, candidates,
-                    base_url=llm.SUBQ_URL, on_attention=self._attention,
-                    extra_notes=notes, submissions=submissions)
-                if pick is None:
-                    self._attention("orchestrator", "warn",
-                        "main agent selection: orchestrator model and SubQ both failed; "
-                        "softmax fallback used",
-                        "check inference endpoints and SUBQ_API_KEY")
-        if isinstance(pick, dict) and pick.get("create_skill"):
-            self._try_create_skill(pick["create_skill"], used_model)
-        if pick and pick.get("exp_id"):
-            exp = str(pick["exp_id"])
-            match = next((c for c in candidates
-                          if str(c.get("exp_id") or c.get("id")) == exp), None)
-            parent = dict(match) if match else {"exp_id": exp, "rating": 0.0}
-            if not parent.get("agent_id"):
-                parent["agent_id"] = pick.get("agent_id") or next(
-                    (f.get("agent_id") for f in reversed(findings)
-                     if (f.get("payload") or {}).get("exp_id") == exp
-                     and f.get("agent_id")), None)
-            if self._research_entry(parent.get("agent_id"), exp):
-                self.hub.event("selection", payload={
-                    "picked_exp": exp, "picked_agent": parent["agent_id"],
-                    "reason": str(pick.get("reason") or "")[:500], "method": "main_agent",
-                    "model": used_model,
-                    "pool": len(candidates), "findings": len(findings),
-                    "in_leaderboard": bool(match)})
-                return parent
-        picked = ga.pick_parent(leaderboard, island, self.rng)
-        if picked:
-            self.hub.event("selection", payload={
-                "picked_exp": picked.get("exp_id") or picked.get("id"),
-                "picked_agent": picked.get("agent_id"), "method": "softmax-fallback",
-                "pool": len(candidates), "findings": len(findings)})
-        return picked
-
-    def _try_create_skill(self, request: object, model: str) -> None:
-        """Main agent asked to distil a winning method into a new injected skill."""
-        taken = ga.SKILL_POOL + [ga.CONTRARIAN] + skills_gen.generated_names()
-        error = skills_gen.validate(request, taken, time.time())
-        if error:
-            self.log(f"create_skill rejected ({model}): {error}")
-            return
-        try:
-            record = skills_gen.create(request, model=model)
-        except Exception as exc:
-            self.log(f"create_skill write failed: {exc}")
-            return
-        self.log(f"create_skill: '{record['name']}' authored by {model} "
-                 f"(evidence: {', '.join(record['evidence'])})")
-        self._commit_runs()
-        try:
-            self.hub.event("skill_created", agent_id="orchestrator", payload={
-                "name": record["name"], "description": record["description"],
-                "evidence": record["evidence"], "model": model,
-                "path": f"skills/generated/{record['name']}/SKILL.md",
-                "pool_size": len(skills_gen.generated_names())})
-        except Exception as exc:
-            self.log(f"skill_created event post failed: {exc}")
-
-    def _read_method(self, agent_id: str, exp_id: str | None) -> str:
-        if not agent_id or not exp_id:
-            return "(method.md unavailable)"
-        for path in (
-            RUNS_DIR / agent_id / str(exp_id) / "out" / "method.md",
-            RUNS_DIR / agent_id / str(exp_id) / "method.md",
-        ):
-            if path.exists():
-                try:
-                    return path.read_text()
-                except Exception:
-                    pass
-        return "(method.md unavailable)"
-
-    def spawn(self, island: int) -> Agent | None:
-        plan = self.compose_spawn(island)
-        agent = Agent(
-            agent_id=plan["agent_id"], island=island, generation=plan["generation"],
-            prompt=plan["prompt"], direction=plan["direction"], skills=plan["skills"],
-            parent_id=plan["parent_id"], hub=self.hub, model_id=plan["model_id"],
-            hub_url=self.hub_url, gateway_url=self.gateway_url,
-            log=self.log, max_seconds=self.agent_max_seconds,
-            launch_id=self.launch_id,
-        )
-        self.log(f"[{agent.id}] spawning island={island} gen={agent.generation} "
-                 f"dir={plan['direction']['id']} skills={plan['skills']} "
-                 f"model={plan['model_id'].split('--')[1].split('-server')[0] if '--' in plan['model_id'] else plan['model_id']} "
-                 f"explore={plan['exploring']} parent={plan['parent_id']}")
-        if not agent.start():
-            return agent
-        self.agents[agent.id] = agent
-        self.hub.event("agent_spawned", agent_id=agent.id, parent_id=agent.parent_id, payload={
-            "island": island, "generation": agent.generation,
-            "direction": plan["direction"]["id"], "skills": plan["skills"],
-            "model": plan["model_id"], "plateaued": plan["plateaued"],
-        })
-        self.hub.event("skill_injected", agent_id=agent.id, payload={"skills": plan["skills"]})
-        self._persist_agents()
-        return agent
+        return f"{self.launch_id}-w{self.seq:03d}"
 
     # ---- per-agent supervision ------------------------------------------
+
+    def _on_settled(self, agent: Agent, record: dict) -> None:
+        raise NotImplementedError
 
     def supervise(self, agent: Agent) -> None:
         """Consume one agent's record stream until it ends. Runs in a thread."""
@@ -768,7 +444,6 @@ class Orchestrator:
         self._retire(agent)
 
     def _handle_record(self, agent: Agent, record: dict) -> None:
-        supervisor.note_record(agent, record)
         driver_event = record.get("driver")
         if driver_event == "ready":
             agent.session_id = str(record.get("session_id") or "")
@@ -800,50 +475,6 @@ class Orchestrator:
         elif kind == "tool_result":
             agent.last_activity = str(record.get("result", ""))[:200]
 
-    def _on_settled(self, agent: Agent, record: dict) -> None:
-        agent.turns += 1
-        agent.turn_started_t = time.time()
-        agent.wrap_nudged = False
-        text = record.get("text", "")
-        self._append_transcript(agent, {"t": iso_now(), "turn": agent.turns,
-                                        "text": text, "idle": record.get("idle")})
-        verdict = llm.check_goal(
-            self.checker_model_id,
-            goal=f"{agent.direction['title']}: {agent.direction['brief']}",
-            text=text, activity=agent.last_activity,
-            on_429=lambda n, recovered: self.hub.event(
-                "finding", agent_id="orchestrator",
-                payload={"kind": "llm_429", "model": self.checker_model_id,
-                         "count": n, "recovered": recovered}),
-            on_attention=self._attention,
-        )
-        self.log(f"[{agent.id}] turn {agent.turns} settled; goal={verdict['status']} "
-                 f"({verdict['reason'][:120]})")
-        if verdict["status"] != "not_yet":
-            # Not a candidate verdict — those come from the verifier only. Logged as a
-            # finding so the timeline shows the goal-checker working.
-            self.hub.event("goal_check", agent_id=agent.id, payload={
-                "kind": "goal_check", "turn": agent.turns,
-                "status": verdict["status"], "reason": verdict["reason"],
-            })
-
-        if verdict["status"] == "impossible":
-            self._kill_agent(agent, f"goal impossible: {verdict['reason'][:200]}")
-            return
-        if agent.turns >= MAX_TURNS:
-            self._kill_agent(agent, "turn cap reached (generation ends)")
-            return
-        # Otherwise keep it going. Even "met" gets a follow-up: submit, then extend.
-        nudge = verdict.get("next") or "Continue."
-        if verdict["status"] == "met":
-            nudge = ("Goal marked met. If you already submitted, post an archive finding "
-                     "and start a fresh, clearly different experiment — or say DONE to retire.")
-        self._persist_session(agent)
-        if "DONE" in text[-300:]:
-            agent.state = "done"
-            return
-        agent.send({"cmd": "prompt", "message": nudge})
-
     def _check_watchdog(self, agent: Agent) -> None:
         silent = time.time() - agent.last_record_t
         turn_age = time.time() - agent.turn_started_t
@@ -864,26 +495,6 @@ class Orchestrator:
         if agent.proc and not agent.proc_running():
             agent.state = "done"
             return
-        # Deadline steers toward the deliverable: an agent with no submission
-        # is not finished (lifetime = full budget, incl. pre-adopt time).
-        if agent.id not in self._submitted:
-            elapsed = time.time() - agent.started_at
-            lifetime = agent.lifetime_seconds or self.agent_max_seconds
-            frac = elapsed / lifetime if lifetime > 0 else 0
-            if frac >= SUBMIT_HARD_FRAC and not agent.submit_hard_steered:
-                agent.submit_hard_steered = True
-                self.log(f"[{agent.id}] {frac:.0%} of lifetime, no submission — submit steer")
-                self.hub.event("nudge", agent_id=agent.id, payload={
-                    "deadline": True, "frac": round(frac, 2),
-                    "reason": "submit your best run now"})
-                agent.send({"cmd": "steer", "message": SUBMIT_HARD_MSG})
-            elif frac >= SUBMIT_SOFT_FRAC and not agent.submit_soft_steered:
-                agent.submit_soft_steered = True
-                self.log(f"[{agent.id}] {frac:.0%} of lifetime, no submission — build steer")
-                self.hub.event("nudge", agent_id=agent.id, payload={
-                    "deadline": True, "frac": round(frac, 2),
-                    "reason": "build your end-to-end submission now"})
-                agent.send({"cmd": "steer", "message": SUBMIT_SOFT_MSG})
         if silent > IDLE_KILL_SECONDS or agent.nudges >= MAX_NUDGES and silent > IDLE_NUDGE_SECONDS:
             self._kill_agent(agent, f"idle {int(silent)}s after {agent.nudges} nudges")
             return
@@ -896,30 +507,11 @@ class Orchestrator:
                         "Watchdog: no output for a while. Report status in one line, then "
                         "continue. If a command is hung, stop it and move on."})
 
-    ISLAND_TARGET_RE = re.compile(r"^(?:island:?|a)?(\d+)$")
-
     def _steer_targets(self, target: str) -> list:
         running = [a for a in self.agents.values() if a.state == "running"]
         if target == "all":
             return running
-        m = self.ISLAND_TARGET_RE.match(target.strip().lower())
-        if m:
-            return [a for a in running if a.island == int(m.group(1))]
         return [a for a in running if a.id == target]
-
-    def _refresh_submissions(self) -> None:
-        """Track which agents have a candidate_submitted event (the deliverable)."""
-        try:
-            for ev in self.hub.events(kind="candidate_submitted", limit=0):
-                aid = ev.get("agent_id")
-                if not aid:
-                    continue
-                exps = self._submitted.setdefault(aid, [])
-                exp = (ev.get("payload") or {}).get("exp_id")
-                if exp and exp not in exps:
-                    exps.append(exp)
-        except Exception:
-            pass
 
     def _poll_operator_steer(self) -> None:
         """Forward operator_steer hub events to agents as steer commands;
@@ -945,7 +537,7 @@ class Orchestrator:
             target = str(p.get("target") or p.get("agent_id") or "")
             if target.strip().lower() in MAIN_STEER_TARGETS:
                 self._main_steer.append(message)
-                self.log(f"operator steer -> main agent (next selection prompt): {message[:120]}")
+                self.log(f"operator steer -> main agent (next prompt): {message[:120]}")
                 self.hub.event("nudge", agent_id="orchestrator", payload={
                     "operator": True, "target": "main", "message": message[:300]})
                 continue
@@ -1114,8 +706,7 @@ class Orchestrator:
                 ack = {}
             if ack.get("yielded_to") == self.lease_token:
                 self.log(f"handoff: prior holder yielded — "
-                         f"{ack.get('drained', '?')}/{ack.get('total', '?')} "
-                         f"drivers drained")
+                         f"{ack.get('drained', '?')}/{ack.get('total', '?')} drivers drained")
                 return
             time.sleep(2)
         self.log("handoff: no ack within timeout — prior holder likely dead; "
@@ -1171,119 +762,7 @@ class Orchestrator:
             sid = m.get("sandbox_id") or entry.get("sandbox_id", "")
             cap = entry.get("driver_max_seconds") or m["max_seconds"]
             remaining = max(0, int(cap - (time.time() - m["started_at"])))
-            self.log(f"  {m['id']}: island={m['island']} g{m['generation']} "
+            self.log(f"  {m['id']}: state={m['state']} "
                      f"sandbox={sid or 'NOT FOUND'} remaining={remaining}s "
                      f"session={'yes' if entry.get('session_path') else '?'} "
-                     f"dir={m['direction_id']} skills={m['skills']}")
-
-    # ---- main loop -------------------------------------------------------
-
-    def run(self) -> int:
-        self.log(f"orchestrator start: pop={self.population_size} islands={self.n_islands} "
-                 f"hub={self.hub_url or 'NONE'} gateway={self.gateway_url or 'NONE'} "
-                 f"deadline={time.strftime('%H:%M', time.gmtime(self.deadline))}Z "
-                 f"dry_run={self.dry_run} resume={self.resume_id or 'no'}")
-        if self.resume_id:
-            self.log(resume.reconstruct(self))
-            if self.dry_run:
-                self._log_adoption_plan()
-                return 0
-            if self.deadline <= time.time():
-                self.log("resume aborted: original launch deadline already passed")
-                return 1
-        if self.dry_run:
-            for island in range(self.n_islands):
-                plan = self.compose_spawn(island)
-                self.log(f"[dry-run] {plan['agent_id']} model={plan['model_id']} "
-                         f"dir={plan['direction']['id']} skills={plan['skills']} "
-                         f"exploring={plan['exploring']}\n--- prompt ---\n"
-                         f"{plan['prompt']}\n--- end prompt ---")
-            return 0
-        if self.hub.killswitch():
-            self.log("killswitch ON — launch skipped")
-            return 1
-        state = modal.Dict.from_name("zerosearch-hub-state")
-        self._state_dict = state
-        if not self.resume_id:
-            # Informational only (hub /budget display): nothing enforces a cap.
-            # A resume must not clobber the live run's value.
-            state["budget_cap_usd"] = self.budget_cap
-        launch_rec = {
-            "deadline": self.deadline, "preflight": self.preflight,
-            "global_budget_cap": self.global_budget_cap,
-            "population": self.population_size, "islands": self.n_islands,
-            "model_ids": self.model_ids, "agent_max_seconds": self.agent_max_seconds,
-            "budget_cap": self.budget_cap, "started_at": self.started_at,
-        }
-        if self.resume_id:
-            try:
-                launch_rec = {**(state.get(f"launch:{self.launch_id}") or {}),
-                              **launch_rec, "resumed_at": time.time()}
-            except Exception:
-                pass
-        state[f"launch:{self.launch_id}"] = launch_rec
-        if not self._take_lease(state):
-            return 1
-        self._wait_for_handoff(state)
-        island_cycle = self._island_cycle
-        threads: list[threading.Thread] = []
-        main_supervisor = supervisor.Supervisor(self)
-        last_killswitch_poll = 0.0
-        stopped = False
-
-        if self.resume_id:
-            adopted = resume.adopt_all(self)
-            for agent in adopted:
-                thread = threading.Thread(target=self.supervise, args=(agent,), daemon=True)
-                thread.start()
-                threads.append(thread)
-            self.log(f"adopted {len(adopted)}/{len(self._resume_live)} live agents")
-
-        while time.time() < self.deadline and not stopped:
-            # Killswitch / deadline / lease handoff
-            if time.time() - last_killswitch_poll > KILLSWITCH_POLL_SECONDS:
-                last_killswitch_poll = time.time()
-                if self._lease_lost():
-                    self.log("orchestrator lease superseded — yielding")
-                    self._yield_lease()
-                    stopped = True
-                    break
-                if self.hub.killswitch():
-                    self.log("killswitch ON — shutting down population")
-                    stopped = True
-                    break
-                self._poll_operator_steer()
-                self._refresh_submissions()
-            self._dispatch_verification()
-            main_supervisor.maybe_review()
-            # Backfill empty slots
-            active = [a for a in self.agents.values() if a.state == "running"]
-            if len(active) < self.population_size and (not self.preflight or self.seq < self.population_size):
-                island = island_cycle % self.n_islands
-                island_cycle += 1
-                agent = self.spawn(island)
-                if agent and agent.state == "running":
-                    self.spawn_fail_streak = 0
-                    thread = threading.Thread(target=self.supervise, args=(agent,), daemon=True)
-                    thread.start()
-                    threads.append(thread)
-                elif agent:
-                    self.spawn_fail_streak += 1
-                    if self.spawn_fail_streak >= 3:
-                        self._attention("orchestrator", "critical",
-                            f"agent spawn failed {self.spawn_fail_streak}x in a row "
-                            f"(last: {agent.stop_reason[:200]}) — component crash-loop",
-                            "check modal quotas, sandbox image, secrets")
-                    self.log(f"[{agent.id}] spawn failed; retrying in 60s")
-                    time.sleep(60)
-            else:
-                time.sleep(10)
-
-        if self._superseded:
-            self.log("orchestrator yielding; agents left running for adoption")
-            return 0
-        for agent in list(self.agents.values()):
-            if agent.state == "running":
-                self._kill_agent(agent, "orchestrator shutdown / deadline")
-        self.log("orchestrator exiting; all agents stopped")
-        return 0
+                     f"dir={m['direction_id']}")

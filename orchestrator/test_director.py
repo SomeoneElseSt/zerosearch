@@ -67,7 +67,6 @@ class FakeAgent:
         self.submit_soft_steered = False
         self.submit_hard_steered = False
         self.nudges = 0
-        self.island = 0
 
     def send(self, command):
         self.sent.append(command)
@@ -95,12 +94,12 @@ def make_orchestrator(events_by_kind):
     orch._report_seen = set()
     orch._report_since = None
     orch._pending_to_main = []
-    orch.supervisors_started = []
+    orch.supervise_started = []
     orch._append_transcript = lambda agent, entry: None
     orch._persist_session = lambda agent: None
     orch._persist_sandbox_fs = lambda agent: None
     orch._persist_agents = lambda: None
-    orch._start_supervisor = lambda agent: orch.supervisors_started.append(agent.id)
+    orch._start_supervise = lambda agent: orch.supervise_started.append(agent.id)
     return orch
 
 
@@ -108,7 +107,7 @@ def test_forward_reports():
     events = {
         "report": [event("report", SUB_ID, {"text": "registered 40% on tile 1"})],
         "finding": [
-            event("finding", SUB_ID, {"kind": "goal_check", "status": "met"}),
+            event("finding", SUB_ID, {"kind": "llm_429", "model": "old"}),
             event("finding", SUB_ID, {"kind": "note", "title": "GPS prior helps"}),
         ],
     }
@@ -120,11 +119,11 @@ def test_forward_reports():
     assert text.startswith("[Reports]"), text
     assert "registered 40% on tile 1" in text, text
     assert "GPS prior helps" in text, text
-    assert "goal_check" not in text, text
+    assert "llm_429" not in text, text
     assert "[Status]" in text, text
     orch._forward_reports()
     assert len(main.sent) == 1, "reports must be deduped"
-    return "forward_reports: 2 events batched into 1 message, goal_check skipped, deduped"
+    return "forward_reports: 2 events batched into 1 message, legacy 429 skipped, deduped"
 
 
 def test_report_aborts_then_pauses():
@@ -168,8 +167,11 @@ def test_continue_and_stop():
     orch._execute_main_commands()
     assert sub.sent == [{"cmd": "prompt", "message": "try the GPS prior"}], sub.sent
     assert sub.state == "running", sub.state
-    assert orch.supervisors_started == [SUB_ID], orch.supervisors_started
-    assert "Continued" in main.sent[0]["message"], main.sent
+    assert orch.supervise_started == [SUB_ID], orch.supervise_started
+    # Success acks are batched into the next message footer, not sent as turns.
+    assert main.sent == [], main.sent
+    footer = orch._report_footer()
+    assert "[Actions]" in footer and "Continued" in footer, footer
     orch.hub.events_by_kind = {"main_stop": [event(
         "main_stop", MAIN_ID, {"agent_id": SUB_ID, "reason": "direction exhausted"},
         t="2026-01-01T00:00:11Z")]}
@@ -177,7 +179,7 @@ def test_continue_and_stop():
     assert sub.state == "stopped", sub.state
     finished = [p for p in orch.hub.posted if p["kind"] == "agent_finished"]
     assert len(finished) == 1 and finished[0]["payload"]["state"] == "stopped", finished
-    assert "Stopped" in main.sent[-1]["message"], main.sent
+    assert "Stopped" in orch._report_footer(), orch._acks
     # commands are deduped: nothing sent twice
     orch._execute_main_commands()
     assert sub.sent == [{"cmd": "prompt", "message": "try the GPS prior"}], sub.sent
@@ -356,12 +358,123 @@ def test_no_budget_kill():
     return "no budget kill: a settled agent pauses even with a huge reported spend"
 
 
+LIVE = "816a5b304d1244fbae22bef5af7d1b77"
+# The shape of /runs/816a5b30.../agents.json from the live director launch
+# (values trimmed, one agent marked paused): a later --resume onto this code
+# must reconstruct it.
+LIVE_SNAPSHOT = {
+    "launch_id": LIVE, "saved_at": 1796542500.0, "seq": 8, "seed_cursor": {},
+    "used_directions": ["main", "verifier-contract-forensics-controlled-probe-submissions"],
+    "started_at": 1796540540.0,
+    "config": {
+        "population": 8, "islands": 2,
+        "model_ids": ["stiven-martinez--ep-zerosearch-ds41-flash-server.us-west.modal.direct"],
+        "checker_model_id": "stiven-martinez--ep-zerosearch-ds41-flash-server.us-west.modal.direct",
+        "orchestrator_model_id": "stiven-martinez--ep-zerosearch-orch-kimi-server.us-west.modal.direct",
+        "budget_cap": 1000000.0, "global_budget_cap": 1000000.0,
+        "agent_max_seconds": 2700, "deadline_epoch": 1796583600.0,
+    },
+    "agents": {
+        f"{LIVE}-main": {
+            "island": -1, "generation": 0, "parent_id": None, "skills": [],
+            "model_id": "subq-savant-latest", "sandbox_id": "sb-01M952JPS30CFYNENPGEDCJ2P8",
+            "session_id": "01a24a29-664b-7090-ad2b-06b5b9ba07d9", "state": "running",
+            "started_at": 1796540552.5117083, "max_seconds": 43047,
+            "direction_id": "main", "turns": 2, "nudges": 0},
+        f"{LIVE}-a0-g1-001": {
+            "island": 0, "generation": 1, "parent_id": None, "skills": [],
+            "model_id": "stiven-martinez--ep-zerosearch-ds41-flash-server.us-west.modal.direct",
+            "sandbox_id": "sb-01M952YTD1PJ4FMWAPRW6TJWB3",
+            "session_id": "01a24a2f-72ac-77ed-a82f-9f44c1728db7", "state": "running",
+            "started_at": 1796540949.6201553, "max_seconds": 2700,
+            "direction_id": "verifier-contract-forensics-controlled-probe-submissions",
+            "turns": 0, "nudges": 0},
+        f"{LIVE}-a0-g1-002": {
+            "island": 0, "generation": 1, "parent_id": None, "skills": [],
+            "model_id": "stiven-martinez--ep-zerosearch-ds41-flash-server.us-west.modal.direct",
+            "sandbox_id": "sb-01M952YZKPDFXYK0Y8DSMF64MG",
+            "session_id": "01a24a2f-8930-7668-9579-c036fc0200b4", "state": "paused",
+            "started_at": 1796540954.9589248, "max_seconds": 2700,
+            "direction_id": "vggt-windows-anchored-stitched-to-mapillary-poses",
+            "turns": 1, "nudges": 0},
+    },
+}
+
+
+def test_resume_live_launch_shape():
+    import json as _json
+    import tempfile
+    import types
+
+    orch = make_orchestrator({})
+    orch.launch_id = LIVE
+    orch.agents = {}
+    orch.population_size = 2
+    orch.model_ids = []
+    orch.deadline = 0.0
+    orch.agent_max_seconds = 0
+
+    class StubDict:
+        def get(self, key, default=None):
+            if key.startswith("launch:"):
+                return {"deadline": LIVE_SNAPSHOT["config"]["deadline_epoch"],
+                        "population": LIVE_SNAPSHOT["config"]["population"]}
+            return default
+
+    stub_modal = types.SimpleNamespace(
+        Dict=types.SimpleNamespace(from_name=lambda name: StubDict()))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "agents.json"
+        path.write_text(_json.dumps(LIVE_SNAPSHOT))
+        original_path, original_modal = resume.snapshot_path, resume.modal
+        resume.snapshot_path = lambda o: path
+        resume.modal = stub_modal
+        try:
+            summary = resume.reconstruct(orch)
+        finally:
+            resume.snapshot_path, resume.modal = original_path, original_modal
+    assert "3 agents (3 live [1 paused]" in summary, summary
+    assert orch.population_size == 8, orch.population_size
+    assert orch.deadline == LIVE_SNAPSHOT["config"]["deadline_epoch"], orch.deadline
+    assert orch.agent_max_seconds == 2700, orch.agent_max_seconds
+    assert orch.seq == 8, orch.seq
+    assert len(orch._resume_live) == 3 and orch._resume_terminal == [], (
+        len(orch._resume_live), orch._resume_terminal)
+    paused = [m for m in orch._resume_live if m["state"] == "paused"]
+    assert len(paused) == 1 and paused[0]["id"].endswith("002"), paused
+    assert paused[0]["direction"]["id"].startswith("vggt-windows"), paused[0]["direction"]
+    return "resume: the live launch's agents.json shape reconstructs 3 live agents (1 paused)"
+
+
+def test_deprecated_mode_flag_still_parses():
+    import contextlib
+    import io
+    import json as _json
+
+    import run as run_mod
+
+    argv = sys.argv
+    sys.argv = ["run.py", "start", "--mode", "ga", "--dry-run",
+                "--hub-url", "http://hub", "--gateway-url", "http://gw"]
+    buffer = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buffer):
+            code = run_mod.main()
+    finally:
+        sys.argv = argv
+    config = _json.loads(buffer.getvalue())
+    assert code == 0, code
+    assert "mode" not in config, config
+    return "cli: --mode ga still parses and is ignored (director is the only mode)"
+
+
 def main():
     checks = (test_forward_reports, test_report_aborts_then_pauses,
               test_turn_settle_forwards_and_pauses, test_continue_and_stop,
               test_pause_timeout, test_paused_watchdog_and_slots, test_timestamps,
               test_main_respawn, test_restart_prompt, test_subagent_prompt,
-              test_resume_dedupe, test_dedupe_snapshot, test_no_budget_kill)
+              test_resume_dedupe, test_dedupe_snapshot, test_no_budget_kill,
+              test_resume_live_launch_shape, test_deprecated_mode_flag_still_parses)
     for check in checks:
         print("ok:", check())
     print("all director tests passed")

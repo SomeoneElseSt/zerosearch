@@ -264,6 +264,11 @@ table.t tr.click { cursor: pointer; } table.t tr.click:hover td { background: va
 .drawer .sec { padding: 16px 20px; border-bottom: 1px solid var(--line); }
 .drawer .sec h4 { margin: 0 0 8px; font-size: 12px; color: var(--muted); font-weight: 500; text-transform: uppercase; letter-spacing: .05em; }
 .drawer pre { white-space: pre-wrap; font-family: var(--mono); font-size: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 0; }
+.drawer-report { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; background: var(--surface); }
+.drawer-report summary { cursor: pointer; padding: 8px 10px; font-size: 12.5px; list-style: none; }
+.drawer-report summary::-webkit-details-marker { display: none; }
+.drawer-report summary .when { color: var(--faint); font-family: var(--mono); font-size: 11px; margin-right: 6px; }
+.drawer-report .md { padding: 4px 12px 10px; max-height: 340px; }
 .thumbs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .thumbs img { width: 100%; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); }
 .empty { color: var(--faint); padding: 26px 0; text-align: center; }

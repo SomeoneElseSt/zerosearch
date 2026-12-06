@@ -25,9 +25,6 @@ EVENT_LIMIT_MAX = 20_000
 ELO_START = 1500.0
 ELO_K = 32.0
 NEAR_DUP_THRESHOLD = 0.6
-VERIFY_INTERVAL_SECONDS = 20
-# spawned by hand at 06:14Z before every submission was verified
-MANUALLY_VERIFIED_SUFFIXES = ("-a0-g0-025-splat-v3", "-a2-g0-030-seqdens-v2")
 MAX_DISPATCH_ATTEMPTS = 3
 
 COMMIT_INTERVAL_S = 3
@@ -229,13 +226,6 @@ def api():
                 )
                 cands[exp] = rec
                 sset("candidates", cands)
-                queue = sget("verification", {})
-                jobs = queue.setdefault("jobs", {})
-                owner = queue.get("agents", {}).get(agent)
-                if exp not in jobs and not rec.get("t_verdict"):
-                    job = {"exp_id": exp, "agent_id": agent, "status": "queued", "attempts": 0}
-                    jobs[exp] = job
-                    sset("verification", queue)
 
         elif kind == "verdict":
             exp = p.get("exp_id")
@@ -349,61 +339,6 @@ def api():
                 f.write(json.dumps(ev, separators=(",", ":")) + "\n")
             request_commit()
         return {"ok": True, "t": ev["t"], **{f"derived_{k}": v for k, v in derived.items()}}
-
-    @api.post("/verification/claim")
-    async def claim_verification(request: Request):
-        launch_id = (await request.json()).get("launch_id", "")
-        if not isinstance(launch_id, str) or not re.fullmatch(r"[a-f0-9]{32}", launch_id):
-            return JSONResponse({"error": "invalid launch id"}, status_code=400)
-        async with lock:
-            if sget("killswitch", False):
-                return {"job": None}
-            queue = sget("verification", {})
-            current = time.time()
-            if current - queue.get("last_dispatch", 0) < VERIFY_INTERVAL_SECONDS:
-                return {"job": None}
-            jobs = queue.setdefault("jobs", {})
-            owners = queue.setdefault("agents", {})
-            for exp_key, old in jobs.items():  # every submission is verified now; revive old supersedes
-                if exp_key.endswith(MANUALLY_VERIFIED_SUFFIXES):
-                    continue
-                if old.get("outcome") == "superseded" and old.get("status") == "done" and not old.get("call_id"):
-                    old.update(status="queued", outcome=None)
-            eligible = []
-            for exp, candidate in sget("candidates", {}).items():
-                agent = candidate.get("agent_id") or ""
-                if not agent.startswith(f"{launch_id}-") or not exp.startswith(f"{agent}-"):
-                    continue
-                if candidate.get("t_verdict") or not candidate.get("t_submitted"):
-                    continue
-                job = jobs.get(exp, {})
-                if job.get("status") in ("running", "done"):
-                    continue
-                if job.get("attempts") and not job.get("retryable"):
-                    continue
-                if job.get("attempts", 0) < MAX_DISPATCH_ATTEMPTS:
-                    eligible.append(candidate)
-            if not eligible:
-                return {"job": None}
-            # Prefer the highest dev coverage available for each agent, then
-            # dispatch agents in submission order.
-            best = {}
-            for candidate in eligible:
-                agent = candidate["agent_id"]
-                score = candidate.get("registered_fraction") or 0
-                if agent not in best or score > best[agent][0]:
-                    best[agent] = (score, candidate)
-            candidate = min((item[1] for item in best.values()), key=lambda c: c["t_submitted"])
-            exp, agent = candidate["exp_id"], candidate["agent_id"]
-            job = {"exp_id": exp, "agent_id": agent, "status": "queued",
-                   "attempts": jobs.get(exp, {}).get("attempts", 0) + 1}
-            jobs[exp] = job
-            owners[agent] = exp
-            queue["last_dispatch"] = current
-            sset("verification", queue)
-            slog("verification_dispatch", launch_id=launch_id, exp_id=exp,
-                 agent_id=agent, attempt=job["attempts"])
-            return {"job": job}
 
     @api.post("/verification/{exp_id}")
     async def update_verification(exp_id: str, request: Request):

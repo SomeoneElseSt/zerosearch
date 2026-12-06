@@ -43,10 +43,6 @@ orchestrator_image = (
 )
 def run_orchestrator(config: dict) -> int:
     sys.path.insert(0, f"{REPO_MOUNT}/orchestrator")
-    if config.get("mode") == "director":
-        import director
+    import director
 
-        return director.DirectorOrchestrator(config).run()
-    from core import Orchestrator
-
-    return Orchestrator(config).run()
+    return director.DirectorOrchestrator(config).run()
