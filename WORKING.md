@@ -580,3 +580,68 @@ Full persistence map:
   `progress` (turn age/silence/activity) — were raw-JSON fallback before.
 - Killswitch state tracked in derive(); mode label shows "KILLSWITCH ON".
 - Redeployed zerosearch-frontend (v23) — verified live.
+
+## 2025-12-05 21:00 PST — main-agent skill authoring (spunky-plover, BUILD ONLY)
+
+woolly-gong spec (launch 9f85bef3 live — no deploys): main agent may emit a
+`create_skill` decision during selection when a method proves out.
+
+- orchestrator/skills_gen.py (new): generated-skill store at
+  /runs/skills/generated/<name>/SKILL.md on zerosearch-runs (NOT baked into the
+  image). _meta.json records {t,name,description,evidence,model} — caps survive
+  orchestrator restarts: <=10 total, >=30min between creates. validate() enforces
+  kebab name, no static-pool collision, >=100-char body, >=1 evidence exp_id.
+- llm.py: PICK_PROMISING_PROMPT gains optional create_skill field
+  {name,description,body,evidence}; max_tokens 4096->8192 so a full SKILL.md body
+  doesn't truncate the JSON reply.
+- core.py: _try_create_skill (validate -> write -> _commit_runs -> skill_created
+  hub event, agent_id="orchestrator"); called once in _select_parent covering
+  both Kimi and SubQ-failover picks. compose_spawn merges generated names into
+  pick_skills (re-read every spawn). _install_tooling falls back SKILLS_DIR ->
+  generated dir so volume-authored skills copy into the sandbox.
+- ga.py: pick_skills(rng, plateaued, n, generated=None) — pool = static + generated.
+- frontend app.js v24: KIND_TEXT skill_created + MSG_STYLE (violet spark).
+
+Redeploy analysis sent to woolly-gong: run_orchestrator was started via
+function.spawn() — an in-flight call keeps its old image; `modal deploy` does
+NOT kill it but the feature can't activate mid-run either. Applies next launch.
+
+Offline verified: validate/create/caps/rate-limit + pick_skills merge all pass.
+
+## 2026-12-06 ~04:10Z — orchestrator resume/restart (spunky-plover), build-only
+
+run.py start --resume <launch_id> restarts the orchestrator against a live
+launch: rebuilds state from durable sources, adopts live sandboxes in place,
+and takes a lease so the old call yields without killing agents. Verified
+read-only against launch 9f85bef3: 12/12 agents reconstructed, 12/12 live
+sandboxes matched, real --max-seconds (2700) recovered from live driver argv,
+session=yes on all.
+
+- resume.py (new): reconstruct() replays hub events (agent_spawned/finished/
+  killed + promoted) + launch:<id> dict record + /runs/<launch>/agents.json
+  snapshot -> seq, used_directions, seed_cursor, plateau, island_cycle, live/
+  terminal agent split; _explicit flags always win over reconstructed values.
+  _sandbox_index() lists pi-sandbox app sandboxes (app.app_id, sync generator)
+  and probes each in ONE exec (zs.json + driver argv + session file) ->
+  {sandbox_id, driver_max_seconds, session_path}. adopt_all() backfills
+  meta["max_seconds"] from live driver argv (the real cap isn't stored in
+  events/snapshot). Agents adopt: verify ZS_AGENT_ID, pkill stale driver/pi,
+  re-copy driver.py+zs, relaunch driver with --session <path> (pi resumes
+  the session JSONL under /root/.pi/agent/sessions/<cwd-slug>/ — nested
+  layout, fixed SESSIONS_LS and _persist_session glob for */*.jsonl).
+- core.py: lease via orchestrator_lease dict key ({token,call_id,t}) —
+  checked on the 30s killswitch poll; superseded -> _superseded, exit loop,
+  agents left running. _retire early-returns when superseded (no terminate,
+  no agent_finished — agent isn't finished, new call owns it). Agent gains
+  launch_id/session_id; ready record captures session_id. _persist_agents()
+  -> save_snapshot() on spawn/ready/retire. adopt() prefers probed
+  session_path, falls back to recorded session_id, then sessions-dir scan.
+- run.py: --resume LAUNCH_ID; non-explicit flags nulled for remote
+  reconstruction (_explicit map); --resume --dry-run runs
+  resume_rebuild_local() — read-only against live hub + sandbox list.
+- driver.py: --session flag already existed; adopt path is its consumer.
+
+Rollout path for launch 9f85bef3 (woolly-gong's call): modal deploy
+zerosearch-orchestrator (old call unaffected) -> run.py start --resume
+9f85bef3... spawns new call -> new call takes lease, old yields on next poll
+-> 12 sandboxes adopted in place, drivers relaunched on saved sessions.

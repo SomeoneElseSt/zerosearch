@@ -159,7 +159,19 @@ Pick the ONE experiment lineage most worth giving children to. Judge the MECHANI
 in the summaries — a failed verdict with a promising idea is still pickable; do not
 just take the highest rating. Reply with ONLY one JSON object:
 {{"exp_id": "<exp id>", "agent_id": "<agent id>", "reason": "<one sentence>"}}
-Reply {{"exp_id": null}} if nothing shown is worth building on."""
+Reply {{"exp_id": null}} if nothing shown is worth building on.
+
+Optionally, when the evidence shows a mechanism worth TEACHING — a passing verdict,
+a beats_champion result, or a finding whose method clearly generalises — you may also
+author a NEW skill that future agents will be injected with. Add one extra field:
+{{"exp_id": ..., "agent_id": ..., "reason": ...,
+  "create_skill": {{"name": "<kebab-case>", "description": "<one line>",
+    "body": "<full SKILL.md markdown: what worked, key parameters, pointers to the
+             winning code at /runs/<agent>/<exp>/run.py, caveats>",
+    "evidence": ["<exp_id>", ...]}}}}
+Rules for create_skill: at most one per reply; omit it (or null) whenever nothing
+rises to that level — a skill is a strong claim that the method generalises. The
+body must stand alone as instructions for an agent that has never seen the finding."""
 
 
 def pick_promising(model_id: str, findings: list[dict], candidates: list[dict],
@@ -192,7 +204,7 @@ def pick_promising(model_id: str, findings: list[dict], candidates: list[dict],
     sem = semaphore_for(model_id)
     with sem:
         raw = chat(model_id, "You reply with single JSON objects only.", prompt,
-                   max_tokens=4096, on_429=on_429, on_attention=on_attention,
+                   max_tokens=8192, on_429=on_429, on_attention=on_attention,
                    base_url=base_url, reasoning_effort=reasoning_effort)
     if not raw:
         return None

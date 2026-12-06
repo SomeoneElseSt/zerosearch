@@ -69,9 +69,12 @@ def final_text(message: dict) -> str:
 
 
 class PiDriver:
-    def __init__(self, max_seconds: int, model_name: str = ""):
+    def __init__(self, max_seconds: int, model_name: str = "", session: str = ""):
+        argv = ["pi", "--mode", "rpc"]
+        if session:
+            argv += ["--session", session]
         self.pi = subprocess.Popen(
-            ["pi", "--mode", "rpc"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE
         )
         self.records: queue.Queue = queue.Queue()
         self.commands: queue.Queue = queue.Queue()
@@ -265,8 +268,10 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--max-seconds", type=int, default=6 * 3600)
     parser.add_argument("--model-name", default="")
+    parser.add_argument("--session", default="",
+                        help="pi session file path or id to resume (orchestrator restart)")
     args = parser.parse_args()
-    driver = PiDriver(args.max_seconds, args.model_name)
+    driver = PiDriver(args.max_seconds, args.model_name, args.session)
     try:
         return driver.run()
     finally:

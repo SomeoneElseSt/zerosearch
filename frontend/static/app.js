@@ -81,7 +81,7 @@ function derive(events, extra, mode) {
         a.island = p.island ?? 0; a.skills = [...(p.skills || [])]; a.mode = p.mode || (a.parents.length > 1 ? "crossover" : a.parents.length ? "child" : "seed");
         a.reason = p.reason || ""; a.provider = p.model || p.provider || null; S.main.push(e); break;
       case "idea": a.idea = { title: p.title || "", text: p.text || "" }; break;
-      case "skill_injected": if (p.skill && !a.skills.includes(p.skill)) a.skills.push(p.skill); S.main.push(e); break;
+      case "skill_injected": for (const sk of (p.skills || (p.skill ? [p.skill] : []))) if (!a.skills.includes(sk)) a.skills.push(sk); S.main.push(e); break;
       case "experiment_started": S.open.set(p.exp_id || id + e.t, { agent: id, gpu: e.gpu_type, n: e.gpu_count || 1, t: e.t }); break;
       case "experiment_finished": {
         S.open.delete(p.exp_id || "");
@@ -529,7 +529,7 @@ const KIND_TEXT = {
   verdict: (e) => [e.payload?.pass ? "Verifier: pass" : "Verifier: fail", `${e.payload?.exp_id || ""}${e.payload?.beats_champion ? " · beats the current best" : ""}${e.payload?.reason ? " · " + e.payload.reason : ""}`],
   promoted: (e) => [`New best: ${e.agent_id}`, e.payload?.caption || ""],
   finding: (e) => ["Finding", e.payload?.text],
-  skill_injected: (e) => [`Injected skill “${e.payload?.skill}” into ${e.agent_id}`, e.payload?.reason],
+  skill_injected: (e) => { const sks = e.payload?.skills || (e.payload?.skill ? [e.payload.skill] : []); return [`Injected skill${sks.length > 1 ? "s" : ""} ${sks.map((k) => `“${k}”`).join(", ")} into ${e.agent_id}`, e.payload?.reason]; },
   nudge: (e) => [`Nudged ${e.agent_id || ""}`, e.payload?.reason],
   agent_killed: (e) => [`Killed ${e.agent_id}`, e.payload?.reason],
   agent_finished: (e) => [`${e.agent_id} finished`, e.payload?.reason],
@@ -547,6 +547,10 @@ const KIND_TEXT = {
     const p = e.payload || {};
     if (!p.picked_agent) return ["Main agent picked no parent", [p.method, p.reason].filter(Boolean).join(" · ")];
     return [`Main agent picked ${p.picked_agent}`, [p.picked_exp, p.method === "main_agent" ? p.model : p.method, p.reason].filter(Boolean).join(" · ")];
+  },
+  skill_created: (e) => {
+    const p = e.payload || {};
+    return [`Main agent authored skill “${p.name || "?"}”`, [p.description, p.evidence?.length ? `evidence: ${p.evidence.join(", ")}` : ""].filter(Boolean).join(" · ")];
   },
   progress: (e) => {
     const p = e.payload || {};
@@ -591,7 +595,7 @@ function pageMain() {
   return `<div class="page-head"><div><h1>Main agent</h1><p>The orchestrator steering the population, and every research agent's session</p></div></div>
     <div class="sessions"><div class="card session-list">${list}</div><div class="card session-view"><div class="sv-head">${head}</div><div class="sv-body">${body}</div></div></div>`;
 }
-const MSG_STYLE = { agent_spawned: ["branch", "var(--violet)", "var(--violet-bg)"], skill_injected: ["spark", "var(--amber)", "var(--amber-bg)"], promoted: ["crown", "var(--amber)", "var(--amber-bg)"], agent_killed: ["x", "var(--red)", "var(--red-bg)"], verdict: ["check", "var(--green)", "var(--green-bg)"], experiment_started: ["gpu", "var(--blue)", "var(--blue-bg)"], experiment_finished: ["flask", "var(--blue)", "var(--blue-bg)"], idea: ["bulb", "var(--amber)", "var(--amber-bg)"], finding: ["findings", "var(--violet)", "var(--violet-bg)"], nudge: ["alert", "var(--amber)", "var(--amber-bg)"], gpu_decision: ["gpu", "var(--slate)", "var(--slate-bg)"], provider_switch: ["swap", "var(--slate)", "var(--slate-bg)"] };
+const MSG_STYLE = { agent_spawned: ["branch", "var(--violet)", "var(--violet-bg)"], skill_injected: ["spark", "var(--amber)", "var(--amber-bg)"], skill_created: ["spark", "var(--violet)", "var(--violet-bg)"], promoted: ["crown", "var(--amber)", "var(--amber-bg)"], agent_killed: ["x", "var(--red)", "var(--red-bg)"], verdict: ["check", "var(--green)", "var(--green-bg)"], experiment_started: ["gpu", "var(--blue)", "var(--blue-bg)"], experiment_finished: ["flask", "var(--blue)", "var(--blue-bg)"], idea: ["bulb", "var(--amber)", "var(--amber-bg)"], finding: ["findings", "var(--violet)", "var(--violet-bg)"], nudge: ["alert", "var(--amber)", "var(--amber-bg)"], gpu_decision: ["gpu", "var(--slate)", "var(--slate-bg)"], provider_switch: ["swap", "var(--slate)", "var(--slate-bg)"] };
 function mainMsg(e) {
   const tone = e.payload?.severity === "critical" ? "red" : "amber";
   const alertStyle = ["alert", `var(--${tone})`, `var(--${tone}-bg)`];
@@ -907,3 +911,23 @@ render();
 if (DEMO) void playDemo();
 else if (FORCE_FIXTURE) void showFixture();
 else void pollLive();
+
+// Display-only: turn "<32-hex launch>-a0-g0-007[-exp-name]" into "Agent 7 › exp-name" in visible text.
+// Attributes (data-agent, title, …) keep raw ids so lookups still work.
+const LONG_ID = /\b[0-9a-f]{32}-a(\d+)-g(\d+)-(\d+)(?:-([A-Za-z0-9][\w.-]*))?/g;
+const BARE_LAUNCH = /\b([0-9a-f]{8})[0-9a-f]{24}\b/g;
+const prettyIds = (s) => s.replace(LONG_ID, (_, isl, gen, n, exp) => `Agent ${Number(n)}${exp ? " › " + exp : ""}`).replace(BARE_LAUNCH, "launch $1");
+function prettifyTextNodes(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const next = prettyIds(node.nodeValue);
+    if (next !== node.nodeValue) node.nodeValue = next;
+  }
+}
+prettifyTextNodes(document.body);
+new MutationObserver((muts) => {
+  for (const m of muts) {
+    if (m.type === "characterData") { const next = prettyIds(m.target.nodeValue); if (next !== m.target.nodeValue) m.target.nodeValue = next; continue; }
+    for (const n of m.addedNodes) n.nodeType === 3 ? (n.nodeValue = prettyIds(n.nodeValue)) : n.nodeType === 1 && prettifyTextNodes(n);
+  }
+}).observe(document.body, { childList: true, subtree: true, characterData: true });

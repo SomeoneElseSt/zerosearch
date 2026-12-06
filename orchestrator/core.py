@@ -29,7 +29,9 @@ import pi_sandbox  # noqa: E402
 import briefs  # noqa: E402
 import ga  # noqa: E402
 import llm  # noqa: E402
+import resume  # noqa: E402
 import seeds  # noqa: E402
+import skills_gen  # noqa: E402
 from hub_client import Hub  # noqa: E402
 
 AGENT_IMAGE_DIR = "/opt/pi"
@@ -62,7 +64,8 @@ class Agent:
     def __init__(self, agent_id: str, island: int, generation: int,
                  prompt: str, direction: dict, skills: list[str],
                  parent_id: str | None, hub: Hub, model_id: str,
-                 hub_url: str, gateway_url: str, log, max_seconds: int):
+                 hub_url: str, gateway_url: str, log, max_seconds: int,
+                 launch_id: str = ""):
         self.id = agent_id
         self.island = island
         self.generation = generation
@@ -76,8 +79,12 @@ class Agent:
         self.gateway_url = gateway_url
         self.log = log
         self.max_seconds = max_seconds
+        self.launch_id = launch_id
 
         self.sandbox: modal.Sandbox | None = None
+        self.sandbox_id = ""
+        self.session_id = ""
+        self.started_at = time.time()
         self.proc = None
         self.records: queue.Queue = queue.Queue()
         self.last_record_t = time.time()
@@ -128,7 +135,9 @@ class Agent:
             app=app, image=image, timeout=SANDBOX_TIMEOUT_SECONDS,
             cpu=pi_sandbox.SANDBOX_CPU, memory=pi_sandbox.SANDBOX_MEMORY_MIB,
             secrets=secrets, volumes=volumes,
+            name=self.id, tags={"zs-agent": self.id, "zs-launch": self.launch_id},
         )
+        self.sandbox_id = self.sandbox.object_id
         for path, content in pi_sandbox.pi_config_files(self.model_id).items():
             if path.endswith("settings.json"):
                 settings = json.loads(content)
@@ -155,6 +164,8 @@ class Agent:
         for name in self.skills:
             skill_dir = SKILLS_DIR / name
             if not skill_dir.is_dir():
+                skill_dir = skills_gen.generated_dir(name)
+            if not skill_dir.is_dir():
                 continue
             for local_file in skill_dir.rglob("*"):
                 if local_file.is_file():
@@ -169,14 +180,51 @@ class Agent:
         proc = self.sandbox.exec("chmod", "+x", ZS_PATH)
         proc.wait()
 
-    def _launch_driver(self) -> None:
-        self.proc = self.sandbox.exec(
-            "python3", f"{AGENT_IMAGE_DIR}/driver.py",
-            "--max-seconds", str(self.max_seconds),
-            "--model-name", self.model_id,
-        )
+    def _launch_driver(self, session: str = "") -> None:
+        argv = ["python3", f"{AGENT_IMAGE_DIR}/driver.py",
+                "--max-seconds", str(self.max_seconds),
+                "--model-name", self.model_id]
+        if session:
+            argv += ["--session", session]
+        self.proc = self.sandbox.exec(*argv)
         threading.Thread(target=self._read_stdout, daemon=True).start()
         threading.Thread(target=self._drain_stderr, daemon=True).start()
+
+    def adopt(self, session_path: str = "") -> bool:
+        """Re-attach a live sandbox after an orchestrator restart: verify identity,
+        clear stale procs, refresh tooling, relaunch the driver on the saved session."""
+        try:
+            self.sandbox = modal.Sandbox.from_id(self.sandbox_id)
+            _, out, _ = pi_sandbox.run(self.sandbox, "cat /etc/zs.json 2>/dev/null || true")
+            try:
+                cfg = json.loads(out or "{}")
+            except json.JSONDecodeError:
+                cfg = {}
+            if cfg.get("ZS_AGENT_ID") and cfg["ZS_AGENT_ID"] != self.id:
+                raise RuntimeError(
+                    f"sandbox {self.sandbox_id} belongs to {cfg['ZS_AGENT_ID']}")
+            pi_sandbox.run(self.sandbox, resume.KILL_STALE)
+            fs = self.sandbox.filesystem
+            fs.copy_from_local(str(ORCH_DIR / "driver.py"), f"{AGENT_IMAGE_DIR}/driver.py")
+            fs.copy_from_local(str(ORCH_DIR / "zs"), ZS_PATH)
+            self.sandbox.exec("chmod", "+x", ZS_PATH).wait()
+            session = session_path or self.session_id or ""
+            if not session:
+                _, sess_out, _ = pi_sandbox.run(self.sandbox, resume.SESSIONS_LS)
+                session = (sess_out or "").strip()
+            elapsed = time.time() - self.started_at
+            self.max_seconds = max(120, int(self.max_seconds - elapsed))
+            self._launch_driver(session=session)
+        except Exception as error:
+            self.state = "error"
+            self.stop_reason = f"adopt failed: {error}"
+            self.log(f"[{self.id}] adopt failed: {error}")
+            return False
+        self.state = "running"
+        self.log(f"[{self.id}] adopted sandbox={self.sandbox_id} "
+                 f"session={'yes' if session else 'fresh'} remaining={self.max_seconds}s")
+        self.send({"cmd": "prompt", "message": resume.RESUME_PROMPT})
+        return True
 
     def _drain_stderr(self) -> None:
         try:
@@ -248,25 +296,35 @@ class Agent:
 
 class Orchestrator:
     def __init__(self, config: dict):
-        self.population_size = config.get("population", 2)
-        self.n_islands = config.get("islands", 2)
+        self.resume_id = config.get("resume_launch_id") or ""
+        self._explicit = config.get("_explicit") or {}
+        self.population_size = config.get("population") or 2
+        self.n_islands = config.get("islands") or 2
         # Model pool: spread agents across shared endpoints — 429 limits are per
         # model per workspace. First entry is the goal-checker model.
-        self.model_ids = config.get("model_ids") or [config["model_id"]]
-        self.checker_model_id = config.get("checker_model_id", self.model_ids[0])
+        self.model_ids = config.get("model_ids") or (
+            [config["model_id"]] if config.get("model_id") else [])
+        self.checker_model_id = config.get("checker_model_id") or (
+            self.model_ids[0] if self.model_ids else "")
         # Giga-brain for main agent selection only — never in the agents' rotation.
         self.orchestrator_model_id = config.get(
             "orchestrator_model_id") or self.checker_model_id
-        self.global_budget_cap = float(config.get("global_budget_cap", 150.0))
+        self.global_budget_cap = float(config.get("global_budget_cap") or 150.0)
         self.hub_url = config.get("hub_url", "")
         self.gateway_url = config.get("gateway_url", "")
-        self.budget_cap = float(config.get("budget_cap", 30.0))
-        self.agent_max_seconds = int(config.get("agent_max_seconds", 6 * 3600))
-        self.deadline = float(config.get("deadline_epoch", ga.deadline_epoch()))
+        self.budget_cap = float(config.get("budget_cap") or 30.0)
+        self.agent_max_seconds = int(config.get("agent_max_seconds") or 6 * 3600)
+        self.deadline = float(config.get("deadline_epoch") or ga.deadline_epoch())
         self.started_at = time.time()
         self.launch_id = config.get("launch_id") or uuid.uuid4().hex
         self.dry_run = bool(config.get("dry_run", False))
         self.preflight = bool(config.get("preflight", False))
+        self._superseded = False
+        self.lease_token = ""
+        self._state_dict = None
+        self._island_cycle = 0
+        self._resume_live: list[dict] = []
+        self._resume_terminal: list[dict] = []
 
         self.hub = Hub(self.hub_url, __import__("os").environ.get("ZEROSEARCH_TOKEN", ""))
         self.rng = random.Random(config.get("seed", time.time()))
@@ -460,7 +518,8 @@ class Orchestrator:
                         "method_b": self._read_method(
                             second.get("agent_id", ""), second.get("exp_id") or second.get("id"))[:3000],
                     }
-        skills = ga.pick_skills(self.rng, plateaued)
+        skills = ga.pick_skills(self.rng, plateaued,
+                                generated=skills_gen.generated_names())
         agent_id = self.new_agent_id(island, generation)
         model_id = self.model_ids[self.seq % len(self.model_ids)]
         prompt = briefs.format_prompt(
@@ -529,6 +588,8 @@ class Orchestrator:
                         "main agent selection: orchestrator model and SubQ both failed; "
                         "softmax fallback used",
                         "check inference endpoints and SUBQ_API_KEY")
+        if isinstance(pick, dict) and pick.get("create_skill"):
+            self._try_create_skill(pick["create_skill"], used_model)
         if pick and pick.get("exp_id"):
             exp = str(pick["exp_id"])
             match = next((c for c in candidates
@@ -555,6 +616,30 @@ class Orchestrator:
                 "pool": len(candidates), "findings": len(findings)})
         return picked
 
+    def _try_create_skill(self, request: object, model: str) -> None:
+        """Main agent asked to distil a winning method into a new injected skill."""
+        taken = ga.SKILL_POOL + [ga.CONTRARIAN] + skills_gen.generated_names()
+        error = skills_gen.validate(request, taken, time.time())
+        if error:
+            self.log(f"create_skill rejected ({model}): {error}")
+            return
+        try:
+            record = skills_gen.create(request, model=model)
+        except Exception as exc:
+            self.log(f"create_skill write failed: {exc}")
+            return
+        self.log(f"create_skill: '{record['name']}' authored by {model} "
+                 f"(evidence: {', '.join(record['evidence'])})")
+        self._commit_runs()
+        try:
+            self.hub.event("skill_created", agent_id="orchestrator", payload={
+                "name": record["name"], "description": record["description"],
+                "evidence": record["evidence"], "model": model,
+                "path": f"skills/generated/{record['name']}/SKILL.md",
+                "pool_size": len(skills_gen.generated_names())})
+        except Exception as exc:
+            self.log(f"skill_created event post failed: {exc}")
+
     def _read_method(self, agent_id: str, exp_id: str | None) -> str:
         if not agent_id or not exp_id:
             return "(method.md unavailable)"
@@ -577,6 +662,7 @@ class Orchestrator:
             parent_id=plan["parent_id"], hub=self.hub, model_id=plan["model_id"],
             hub_url=self.hub_url, gateway_url=self.gateway_url,
             log=self.log, max_seconds=self.agent_max_seconds,
+            launch_id=self.launch_id,
         )
         self.log(f"[{agent.id}] spawning island={island} gen={agent.generation} "
                  f"dir={plan['direction']['id']} skills={plan['skills']} "
@@ -591,6 +677,7 @@ class Orchestrator:
             "model": plan["model_id"], "plateaued": plan["plateaued"],
         })
         self.hub.event("skill_injected", agent_id=agent.id, payload={"skills": plan["skills"]})
+        self._persist_agents()
         return agent
 
     # ---- per-agent supervision ------------------------------------------
@@ -629,6 +716,10 @@ class Orchestrator:
 
     def _handle_record(self, agent: Agent, record: dict) -> None:
         driver_event = record.get("driver")
+        if driver_event == "ready":
+            agent.session_id = str(record.get("session_id") or "")
+            self._persist_agents()
+            return
         if driver_event == "settled":
             self._on_settled(agent, record)
             return
@@ -742,6 +833,8 @@ class Orchestrator:
         self.hub.event("agent_killed", agent_id=agent.id, payload={"reason": reason})
 
     def _retire(self, agent: Agent) -> None:
+        if self._superseded:
+            return  # new orchestrator is adopting the sandbox; don't touch it
         self._persist_session(agent)
         self._persist_sandbox_fs(agent)
         if agent.sandbox:
@@ -755,6 +848,10 @@ class Orchestrator:
         })
         self.log(f"[{agent.id}] finished state={agent.state} turns={agent.turns} "
                  f"reason={agent.stop_reason[:120]}")
+        self._persist_agents()
+
+    def _persist_agents(self) -> None:
+        resume.save_snapshot(self)
 
     def _append_transcript(self, agent: Agent, entry: dict) -> None:
         path = RUNS_DIR / agent.id / "orchestrator-log.jsonl"
@@ -776,8 +873,8 @@ class Orchestrator:
         try:
             proc = agent.sandbox.exec(
                 "sh", "-c",
-                'cd /root/.pi/agent/sessions 2>/dev/null && for f in *.jsonl;'
-                ' do echo "@@@FILE:$f"; cat "$f"; done')
+                'cd /root/.pi/agent/sessions 2>/dev/null && for f in */*.jsonl *.jsonl;'
+                ' do [ -f "$f" ] && echo "@@@FILE:$f" && cat "$f"; done')
             data = proc.stdout.read()
             if isinstance(data, bytes):
                 data = data.decode("utf-8", "replace")
@@ -830,13 +927,64 @@ class Orchestrator:
         except Exception:
             pass
 
+    # ---- lease: single-owner handoff ---------------------------------------
+
+    def _take_lease(self, state) -> bool:
+        """Write + read-back the orchestrator lease; only one holder proceeds."""
+        self.lease_token = uuid.uuid4().hex
+        try:
+            state["orchestrator_lease"] = {
+                "token": self.lease_token, "launch_id": self.launch_id,
+                "t": time.time()}
+            time.sleep(0.5)
+            back = state.get("orchestrator_lease")
+            if back and back.get("token") != self.lease_token:
+                self.log("lease race lost — another orchestrator owns this launch")
+                return False
+        except Exception as error:
+            self.log(f"lease write failed ({error}) — proceeding anyway")
+        self.hub.event("orchestrator_lease", payload={
+            "launch_id": self.launch_id, "resume": bool(self.resume_id)})
+        return True
+
+    def _lease_lost(self) -> bool:
+        if self._state_dict is None or not self.lease_token:
+            return False
+        try:
+            lease = self._state_dict.get("orchestrator_lease")
+        except Exception:
+            return False
+        return bool(lease) and lease.get("token") != self.lease_token
+
+    def _log_adoption_plan(self) -> None:
+        self.log(f"adoption plan for {len(self._resume_live)} live agents:")
+        index = resume._sandbox_index()
+        self.log(f"  {len(index)} live pi sandboxes discovered")
+        for m in self._resume_live:
+            entry = index.get(m["id"]) or {}
+            sid = m.get("sandbox_id") or entry.get("sandbox_id", "")
+            cap = entry.get("driver_max_seconds") or m["max_seconds"]
+            remaining = max(0, int(cap - (time.time() - m["started_at"])))
+            self.log(f"  {m['id']}: island={m['island']} g{m['generation']} "
+                     f"sandbox={sid or 'NOT FOUND'} remaining={remaining}s "
+                     f"session={'yes' if entry.get('session_path') else '?'} "
+                     f"dir={m['direction_id']} skills={m['skills']}")
+
     # ---- main loop -------------------------------------------------------
 
     def run(self) -> int:
         self.log(f"orchestrator start: pop={self.population_size} islands={self.n_islands} "
                  f"hub={self.hub_url or 'NONE'} gateway={self.gateway_url or 'NONE'} "
                  f"deadline={time.strftime('%H:%M', time.gmtime(self.deadline))}Z "
-                 f"dry_run={self.dry_run}")
+                 f"dry_run={self.dry_run} resume={self.resume_id or 'no'}")
+        if self.resume_id:
+            self.log(resume.reconstruct(self))
+            if self.dry_run:
+                self._log_adoption_plan()
+                return 0
+            if self.deadline <= time.time():
+                self.log("resume aborted: original launch deadline already passed")
+                return 1
         if self.dry_run:
             for island in range(self.n_islands):
                 plan = self.compose_spawn(island)
@@ -850,16 +998,37 @@ class Orchestrator:
             return 1
         self._total_launch_spend()
         state = modal.Dict.from_name("zerosearch-hub-state")
+        self._state_dict = state
         state["budget_cap_usd"] = self.budget_cap
-        state[f"launch:{self.launch_id}"] = {
+        launch_rec = {
             "deadline": self.deadline, "preflight": self.preflight,
             "global_budget_cap": self.global_budget_cap,
+            "population": self.population_size, "islands": self.n_islands,
+            "model_ids": self.model_ids, "agent_max_seconds": self.agent_max_seconds,
+            "budget_cap": self.budget_cap, "started_at": self.started_at,
         }
+        if self.resume_id:
+            try:
+                launch_rec = {**(state.get(f"launch:{self.launch_id}") or {}),
+                              **launch_rec, "resumed_at": time.time()}
+            except Exception:
+                pass
+        state[f"launch:{self.launch_id}"] = launch_rec
         self.log(f"launch {self.launch_id}: agent cap=${self.budget_cap:.2f}, global cap=${self.global_budget_cap:.2f}")
-        island_cycle = 0
+        if not self._take_lease(state):
+            return 1
+        island_cycle = self._island_cycle
         threads: list[threading.Thread] = []
         last_killswitch_poll = 0.0
         stopped = False
+
+        if self.resume_id:
+            adopted = resume.adopt_all(self)
+            for agent in adopted:
+                thread = threading.Thread(target=self.supervise, args=(agent,), daemon=True)
+                thread.start()
+                threads.append(thread)
+            self.log(f"adopted {len(adopted)}/{len(self._resume_live)} live agents")
 
         while time.time() < self.deadline and not stopped:
             # Global spend watcher (50/80% attention, killswitch at cap)
@@ -867,9 +1036,15 @@ class Orchestrator:
                 self.log("global spend cap hit — killswitch ON")
                 stopped = True
                 break
-            # Killswitch / deadline
+            # Killswitch / deadline / lease handoff
             if time.time() - last_killswitch_poll > KILLSWITCH_POLL_SECONDS:
                 last_killswitch_poll = time.time()
+                if self._lease_lost():
+                    self.log("orchestrator lease superseded — yielding; "
+                             "agents left running for the new call")
+                    self._superseded = True
+                    stopped = True
+                    break
                 if self.hub.killswitch():
                     self.log("killswitch ON — shutting down population")
                     stopped = True
@@ -898,6 +1073,9 @@ class Orchestrator:
             else:
                 time.sleep(10)
 
+        if self._superseded:
+            self.log("orchestrator yielding; agents left running for adoption")
+            return 0
         for agent in list(self.agents.values()):
             if agent.state == "running":
                 self._kill_agent(agent, "orchestrator shutdown / deadline")

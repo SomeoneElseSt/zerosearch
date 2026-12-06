@@ -66,8 +66,10 @@ def pick_second_parent(leaderboard: list, first: dict, island: int | None,
     return rng.choice(pool)
 
 
-def pick_skills(rng: random.Random, plateaued: bool, n: int = 2) -> list[str]:
-    skills = rng.sample(SKILL_POOL, k=min(n, len(SKILL_POOL)))
+def pick_skills(rng: random.Random, plateaued: bool, n: int = 2,
+                generated: list[str] | None = None) -> list[str]:
+    pool = SKILL_POOL + [s for s in (generated or []) if s not in SKILL_POOL]
+    skills = rng.sample(pool, k=min(n, len(pool)))
     if plateaued and CONTRARIAN not in skills:
         skills[0] = CONTRARIAN
     return skills

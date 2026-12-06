@@ -383,3 +383,11 @@ table.t tr.click { cursor: pointer; } table.t tr.click:hover td { background: va
 .rpc-tail .tl.res { color: var(--muted); }
 .rpc-tail .tl.sys { color: var(--amber); }
 .rpc-tail .tl.turn { color: var(--faint); text-align: center; padding: 4px 0; }
+
+/* Slim, quiet scrollbars: transparent track, thin rounded thumb that brightens on hover. */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, currentColor 18%, transparent) transparent; }
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: color-mix(in srgb, currentColor 18%, transparent); border-radius: 999px; }
+*:hover::-webkit-scrollbar-thumb { background: color-mix(in srgb, currentColor 32%, transparent); }
+*::-webkit-scrollbar-corner { background: transparent; }

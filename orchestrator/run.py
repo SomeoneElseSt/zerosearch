@@ -2,11 +2,15 @@
 
     uv run --with modal run.py deploy                 # deploy zerosearch-orchestrator
     uv run --with modal run.py start [options]        # spawn a detached run
+    uv run --with modal run.py start --resume <id>    # THE restart path: rebuild
+                                                    #   state + adopt live sandboxes
     uv run --with modal run.py stop                   # stop the app (all containers)
     uv run --with modal run.py ensure-infra           # create zerosearch-runs vol + token secret
 
 Options for start: --population N --islands N --model-id HOST --hub-url URL
                    --gateway-url URL --deadline-epoch TS --budget-cap USD --dry-run
+On --resume, flags left at their defaults are rebuilt from hub state, the
+launch record and agent_spawned events; pass a flag to override.
 """
 
 import argparse
@@ -65,6 +69,24 @@ def deploy() -> int:
     return sh(["modal", "deploy", os.path.join(os.path.dirname(os.path.abspath(__file__)), "app.py")])
 
 
+def resume_rebuild_local(config: dict) -> int:
+    """Local read-only reconstruction for `start --resume X --dry-run`:
+    hub HTTP + Dict reads only — no remote call, no writes."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, os.path.join(here, "..", "sandbox"))
+    sys.path.insert(0, here)
+    if not os.environ.get("ZEROSEARCH_TOKEN"):
+        token_path = os.path.expanduser("~/.config/zerosearch/hub_token")
+        if os.path.exists(token_path):
+            os.environ["ZEROSEARCH_TOKEN"] = open(token_path).read().strip()
+    import core
+    import resume
+    orch = core.Orchestrator(config)
+    print(resume.reconstruct(orch))
+    orch._log_adoption_plan()
+    return 0
+
+
 def start(args) -> int:
     deadline = args.deadline_epoch
     if deadline is None:
@@ -90,11 +112,41 @@ def start(args) -> int:
         "preflight": args.preflight,
         "log_path": f"/runs/{launch_id}/orchestrator.log",
     }
+    if args.resume:
+        config["launch_id"] = args.resume
+        config["resume_launch_id"] = args.resume
+        config["log_path"] = f"/runs/{args.resume}/orchestrator.log"
+        # Flags left at defaults are rebuilt from durable state, not trusted.
+        config["_explicit"] = {
+            "population": args.population != 2,
+            "islands": args.islands != 2,
+            "model_ids": bool(model_ids),
+            "agent_max_seconds": args.agent_max_seconds != 6 * 3600,
+            "budget_cap": args.budget_cap != 30.0,
+            "global_budget_cap": args.global_budget_cap != 150.0,
+            "deadline_epoch": args.deadline_epoch is not None,
+            "checker_model_id": bool(args.checker_model_id),
+            "orchestrator_model_id": bool(args.orchestrator_model_id),
+        }
+        for key, flag in (("population", "population"), ("islands", "islands"),
+                          ("agent_max_seconds", "agent_max_seconds"),
+                          ("budget_cap", "budget_cap"),
+                          ("global_budget_cap", "global_budget_cap"),
+                          ("deadline_epoch", "deadline_epoch")):
+            if not config["_explicit"][flag]:
+                config[key] = None
+        if not model_ids:
+            config["model_ids"] = None
+    if args.dry_run and args.resume:
+        return resume_rebuild_local(config)
     if args.dry_run:
         print(json.dumps(config, indent=2))
         return 0
-    if not args.hub_url or not args.gateway_url or deadline <= time.time():
-        print("Start requires hub and gateway URLs and a future deadline.", file=sys.stderr)
+    if not args.hub_url or not args.gateway_url:
+        print("Start requires hub and gateway URLs.", file=sys.stderr)
+        return 1
+    if not args.resume and deadline <= time.time():
+        print("Start requires a future deadline.", file=sys.stderr)
         return 1
     if any(not math.isfinite(cap) or cap <= 0 for cap in (args.budget_cap, args.global_budget_cap)):
         print("Budget caps must be positive finite amounts.", file=sys.stderr)
@@ -139,6 +191,9 @@ def main() -> int:
     p.add_argument("--deadline-epoch", type=float, default=None)
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--preflight", action="store_true", help="two agents sharing one gateway L4 slot")
+    p.add_argument("--resume", default="", metavar="LAUNCH_ID",
+                   help="restart on an existing launch: rebuild state from hub+volume, "
+                        "adopt live agent sandboxes (flags at defaults are reconstructed)")
 
     args = parser.parse_args()
     if args.cmd == "ensure-infra":
