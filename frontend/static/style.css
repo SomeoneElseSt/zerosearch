@@ -81,6 +81,7 @@ nav a .count { margin-left: auto; font-size: 11.5px; color: var(--muted); font-f
 /* content shell (ARTEX: white panel inset) */
 .content { flex: 1; align-self: flex-start; min-width: 0; margin: 10px 10px 10px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; min-height: calc(100vh - 20px); display: flex; flex-direction: column; }
 .topbar { height: 56px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; padding: 0 28px; }
+.top-right { display: flex; align-items: center; gap: 8px; }
 .crumbs { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13.5px; }
 .crumbs b { color: var(--text); font-weight: 600; }
 #page { padding: 28px; flex: 1; min-height: 0; }

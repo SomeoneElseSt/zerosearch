@@ -29,7 +29,8 @@ HUB_URL = os.environ.get(
     "ZEROSEARCH_HUB_URL",
     "https://stiven-martinez--zerosearch-hub-api.us-east.modal.run",
 )
-TOKEN_ENV_KEYS = ("ZEROSEARCH_TOKEN", "ZEROSEARCH_HUB_TOKEN", "HUB_TOKEN", "ZS_TOKEN")
+BILLING_CACHE_S = 120
+TOKEN_ENV_KEYS =("ZEROSEARCH_TOKEN", "ZEROSEARCH_HUB_TOKEN", "HUB_TOKEN", "ZS_TOKEN")
 
 
 def find_token() -> str:
@@ -57,6 +58,27 @@ def make_app(assets_dir: str):
     @web_app.get("/api/health")
     async def health():
         return {"ok": True, "hub": bool(hub_url), "auth": bool(token)}
+
+    billing_cache: dict = {}
+
+    @web_app.get("/api/billing")
+    async def billing(since: str):
+        """Real Modal spend since an ISO time (hour granularity), by app/endpoint. Cached 2 min."""
+        import asyncio, datetime as dt, time
+        hit = billing_cache.get(since)
+        if hit and time.time() - hit[0] < BILLING_CACHE_S:
+            return hit[1]
+        start = dt.datetime.fromisoformat(since.replace("Z", "+00:00")).replace(minute=0, second=0, microsecond=0)
+        end = dt.datetime.now(dt.timezone.utc)
+        rows = await asyncio.to_thread(lambda: modal.Workspace.from_context().billing.report(start=start, end=end, resolution="h"))
+        by_item: dict[str, float] = {}
+        for r in rows:
+            key = r.description or r.object_id
+            by_item[key] = by_item.get(key, 0.0) + float(r.cost)
+        body = {"total_usd": round(sum(by_item.values()), 2), "since": start.isoformat(),
+                "by_item": dict(sorted(((k, round(v, 2)) for k, v in by_item.items()), key=lambda kv: -kv[1]))}
+        billing_cache[since] = (time.time(), body)
+        return body
 
     @web_app.api_route("/api/{path:path}", methods=["GET"])
     async def proxy(path: str, request: Request):

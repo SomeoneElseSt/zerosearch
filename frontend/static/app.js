@@ -276,8 +276,8 @@ function updateRunChrome() {
   const dotStyle = store.mode === "live" ? "live" : store.mode === "connecting" ? "" : "demo";
   dot.className = `dot ${dotStyle}`;
   document.getElementById("mode-label").textContent = labels[store.mode] + (S?.killswitch ? " · KILLSWITCH ON" : "");
-  const checked = store.lastChecked ? ` · checked ${store.lastChecked.toLocaleTimeString()}` : "";
-  document.getElementById("updated").textContent = `${store.events.length} events${checked}`;
+  document.getElementById("events-pill").textContent = `Events: ${store.events.length}`;
+  document.getElementById("last-updated").textContent = `Last updated ${store.lastChecked ? store.lastChecked.toLocaleTimeString() : "—"}`;
   const now = ["live", "reconnecting", "connecting"].includes(store.mode) ? Date.now() : S?.now;
   updateAttention(Number(now));
   const left = DEADLINE - now;
@@ -440,7 +440,7 @@ function pageOverview() {
     ${statCard("gpu", "GPUs in use", `${S.gpuNow}<small> / ${GPU_CAP}</small>`, `<div class="bar" style="width:100%"><div style="width:${(100 * S.gpuNow) / GPU_CAP}%;background:var(--gpu-l40s)"></div></div>`)}
     ${statCard("flask", "Experiments", S.experiments, gpuSub)}
     ${statCard("check", "Verifier passes", `${S.passes}<small> / ${S.verdicts}</small>`, `${S.promotions.length} new bests`)}
-    ${statCard("dollar", "Spent", fmtMoney(S.spent), "GPU + verifier")}
+    ${spentCard(S)}
   </div>
   <div class="card">
     <div class="card-head"><div class="card-title">${icon("trophy")} Best result so far</div><span class="muted small">a result counts when the verifier passes it on hidden tiles</span></div>
@@ -537,6 +537,7 @@ const KIND_TEXT = {
   gpu_decision: (e) => [`GPU ${e.payload?.granted || e.gpu_type} granted to ${e.agent_id}`, `asked ${e.payload?.requested || "?"} · ${e.payload?.reason || ""}`],
   provider_switch: (e) => [`${e.agent_id} switched model`, `${e.payload?.from || ""} → ${e.payload?.to || ""} · ${e.payload?.reason || ""}`],
   budget_exceeded: (e) => [`${e.agent_id} hit its budget`, `${fmtMoney(e.payload?.spent)} of ${fmtMoney(e.payload?.cap)}`],
+  spend: (e) => { const p = e.payload || {}; const top = Object.entries(p.by_item || {}).slice(0, 3).map(([k, v]) => `${k.replace(/^(ep-)?zerosearch-/, "")} ${fmtMoney(v)}`).join(" · "); return [`Spend ${fmtMoney(p.total_usd)} of ${fmtMoney(p.cap)} (Modal billing)`, top]; },
   attention: (e) => {
     const payload = e.payload || {};
     const label = payload.severity === "critical" ? "Critical alert" : "Warning";
@@ -932,3 +933,23 @@ new MutationObserver((muts) => {
     for (const n of m.addedNodes) n.nodeType === 3 ? (n.nodeValue = prettyIds(n.nodeValue)) : n.nodeType === 1 && prettifyTextNodes(n);
   }
 }).observe(document.body, { childList: true, subtree: true, characterData: true });
+
+
+// Real spend from Modal billing (all apps + model endpoints), polled every 2 min; falls back to the gateway's GPU estimate.
+let BILLING = null, billingAt = 0;
+async function refreshBilling(since) {
+  if (!since || Date.now() - billingAt < 120000) return;
+  billingAt = Date.now();
+  const r = await fetch(`api/billing?since=${encodeURIComponent(since)}`).catch(() => null);
+  if (!r || !r.ok) return;
+  BILLING = await r.json();
+  render();
+}
+function spentCard(S) {
+  refreshBilling(S.events[0]?.t);
+  if (!BILLING) return statCard("dollar", "Spent", fmtMoney(S.spent), "GPU estimate · loading Modal billing…");
+  const items = Object.entries(BILLING.by_item).filter(([, v]) => v >= 0.01);
+  const tip = items.map(([k, v]) => `${k}: ${fmtMoney(v)}`).join("\n");
+  const top = items.slice(0, 2).map(([k, v]) => `${k.replace(/^(ep-)?zerosearch-/, "")} ${fmtMoney(v)}`).join(" · ");
+  return `<div title="${esc(tip)}">${statCard("dollar", "Spent (Modal billing)", fmtMoney(BILLING.total_usd), `${esc(top)} · GPU est. ${fmtMoney(S.spent)}`)}</div>`;
+}

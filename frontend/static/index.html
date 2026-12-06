@@ -12,7 +12,7 @@
     if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
   } catch {}
 </script>
-<link rel="stylesheet" href="style.css?v=28">
+<link rel="stylesheet" href="style.css?v=29">
 </head>
 <body>
 <aside class="sidebar">
@@ -27,7 +27,6 @@
   </button>
   <div class="sidebar-foot">
     <div class="run-state"><span class="dot" id="mode-dot"></span><span id="mode-label">connecting…</span></div>
-    <div class="muted small" id="updated">—</div>
     <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false">
       <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z"/></svg>
       Dark mode
@@ -42,13 +41,15 @@
       <ul class="attention-list" aria-label="Recent attention alerts"></ul>
     </details>
     <div class="top-right">
+      <span class="pill" id="events-pill">Events —</span>
+      <span class="pill" id="last-updated">Last updated —</span>
       <span class="pill" id="deadline"></span>
     </div>
   </header>
   <section id="page"><p class="muted" role="status">Connecting to the run…</p></section>
 </main>
 <div class="drawer" id="drawer"></div>
-<script src="vendor/d3-graph.min.js?v=28"></script>
-<script src="app.js?v=28"></script>
+<script src="vendor/d3-graph.min.js?v=29"></script>
+<script src="app.js?v=29"></script>
 </body>
 </html>

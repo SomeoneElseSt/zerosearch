@@ -1,0 +1,23 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      tui:
+        specifier: ^0.2.1
+        version: 0.2.1
+
+packages:
+
+  tui@0.2.1:
+    resolution: {integrity: sha512-8D+S+1k9/FzEWhSBShviLZ+Pevs4mIc0F2q6rkTDxqoroYikhqdRBYr/BhmcN+QrquLBcKyqbMOsknTEQ9dWZA==}
+    engines: {node: '>=24'}
+
+snapshots:
+
+  tui@0.2.1: {}

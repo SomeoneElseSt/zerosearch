@@ -1,0 +1,9 @@
+{
+	"scripts": {
+		"dash": "node tui/main.ts",
+		"dash:capture": "node tui/capture.ts"
+	},
+	"dependencies": {
+		"tui": "^0.2.1"
+	}
+}
