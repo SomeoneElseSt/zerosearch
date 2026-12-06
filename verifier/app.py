@@ -713,8 +713,7 @@ def verify(agent_id: str, exp_id: str, judge: str = "panel",
         if agent_id != existing["agent_id"]:
             return {"ok": False, "error": "experiment belongs to another agent"}
         previous = existing["result"]
-        if not (retry_failed and previous.get("ok") is False
-                and previous.get("reason") == "verify_failed"):
+        if not (retry_failed and _retryable_verification(agent_id, exp_id, previous)):
             return _publish_verdict(agent_id, exp_id, previous)
 
     _hub_post(f"/verification/{exp_id}", {"status": "running"})
@@ -809,6 +808,21 @@ def _publish_verdict(agent_id: str, exp_id: str, result: dict) -> dict:
     return {**result, "published": False}
 
 
+def _retryable_verification(agent_id: str, exp_id: str, result: dict) -> bool:
+    reason = result.get("reason")
+    if reason == "verify_failed":
+        return result.get("ok") is False
+    if reason != "rerun_failed:error":
+        return False
+    detail = Path(config.PRIVATE_MOUNT) / "verify_detail" / agent_id / f"{exp_id}.json"
+    if not detail.is_file():
+        return False
+    failure = json.loads(detail.read_text()).get("rerun_failed") or {}
+    # A completed replay always has a stdout tail (possibly empty). An absent
+    # tail means the wrapper could not retrieve any replay output.
+    return failure.get("status") == "error" and failure.get("stderr_tail") is None
+
+
 def _champion_tile_output(champion: dict, tile: str) -> str | None:
     output = champion.get("tile_outputs", {}).get(tile)
     if output:
@@ -855,7 +869,7 @@ def _wait_verify_stage(call, agent_id: str, exp_id: str, stage: str, tile_index:
             result = call.get(timeout=STAGE_HEARTBEAT_S)
         except FunctionTimeoutError:
             result = {"status": "timeout"}
-        except ModalTimeoutError:
+        except (TimeoutError, ModalTimeoutError):
             _verify_stage(agent_id, exp_id, stage, "running", tile_index=tile_index,
                           seconds=time.monotonic() - started)
             continue

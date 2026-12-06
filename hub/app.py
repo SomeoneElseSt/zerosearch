@@ -240,6 +240,7 @@ def api():
                     "pass": p.get("pass"),
                     "beats_champion": p.get("beats_champion"),
                     "t_verdict": ev["t"],
+                    "verdict_reason": p.get("reason"),
                 }
             )
             champ = sget("champion", None)
@@ -302,6 +303,26 @@ def api():
     def root():
         return {"ok": True, "service": APP_NAME}
 
+    def replaces_verifier_failure(payload: dict, existing: dict, exp: str) -> bool:
+        reason = payload.get("reason")
+        rejected = payload.get("pass") is False and isinstance(reason, str) and (
+            reason in {"judge_failed", "below_baseline", "floor_failed"}
+            or reason.startswith("floor_failed:")
+        )
+        judged = payload.get("pass") is True or rejected
+        if not judged or existing.get("pass") is not False:
+            return False
+        if "verdict_reason" in existing:
+            return existing["verdict_reason"] == "verify_failed"
+        # Older candidate records did not store the reason. Look up the exact
+        # verdict this candidate currently points at in the event log.
+        stamp = existing["t_verdict"]
+        for event in get_events(agent_id=existing.get("agent_id"), kind="verdict", limit=0)["events"]:
+            previous = event.get("payload") or {}
+            if event.get("t") == stamp and previous.get("exp_id") == exp:
+                return previous.get("reason") == "verify_failed"
+        return False
+
     @api.post("/events")
     async def post_event(request: Request):
         ev = await request.json()
@@ -318,7 +339,8 @@ def api():
                          exp_id=exp, poster=ev.get("agent_id"),
                          owner=existing.get("agent_id"))
                     return JSONResponse({"error": "experiment belongs to another agent"}, status_code=409)
-                if ev["kind"] == "verdict" and existing.get("t_verdict"):
+                if (ev["kind"] == "verdict" and existing.get("t_verdict")
+                        and not replaces_verifier_failure(payload, existing, exp)):
                     slog("event_deduped", event_kind="verdict", exp_id=exp,
                          agent_id=ev.get("agent_id"))
                     return {"ok": True, "duplicate": True, "derived_rating": existing.get("rating")}
@@ -594,7 +616,8 @@ def api():
 
         base = _safe_exp_dir(agent_id, exp_id).resolve()
         root = (base / subdir).resolve()
-        if not str(root).startswith(str(base)):
+        # /runs/<agent>/<exp>/ only: no traversal, no sibling dirs (exp-of-exp).
+        if root != base and not root.is_relative_to(base):
             raise HTTPException(400, "bad subdir")
         files = sorted(
             str(pathlib.Path(subdir) / p.relative_to(root))
@@ -609,9 +632,11 @@ def api():
 
         from fastapi.responses import FileResponse
 
-        base = _safe_exp_dir(agent_id, exp_id)
+        base = _safe_exp_dir(agent_id, exp_id).resolve()
         target = (base / path).resolve()
-        if not str(target).startswith(str(base.resolve())):
+        # /runs/<agent>/<exp>/ only: hidden tiles live on zerosearch-private,
+        # never under /runs, so nothing outside this dir may be served.
+        if not target.is_relative_to(base) or target == base:
             raise HTTPException(404, "file not found")
         if not target.is_file():
             # Files written by gateway GPU jobs are invisible until this mount reloads.

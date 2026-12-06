@@ -30,6 +30,9 @@ Commands:
   zs verify --agent A --exp-id E             (main agent) verify a candidate
   zs shared ls                              list files under /runs/shared (via hub)
   zs shared get <name>                      print one /runs/shared file (via hub)
+  zs runs ls --agent A --exp E [--subdir out]  list a run's files (via hub)
+  zs runs get --agent A --exp E --path out/metrics.json [-o local]
+                                            read a run's file (via hub), optionally save it
   zs lit search "<query>" [--n 10]           arXiv + Semantic Scholar paper search
   zs lit read <arxiv_id>                     abstract + method section (~6k chars)
 
@@ -120,6 +123,48 @@ def http_text(url: str, timeout: int = REQUEST_TIMEOUT):
         return error.code, error.read().decode("utf-8", "replace")[:500]
     except Exception as error:  # network unreachable etc — fail soft
         return 0, f"{type(error).__name__}: {error}"
+
+
+def _safe_rel_path(path: str) -> bool:
+    parts = (path or "").split("/")
+    return bool(path) and not path.startswith("/") and ".." not in parts and "." not in parts
+
+
+def cmd_runs(args) -> int:
+    """Read a run's outputs through the hub: a running sandbox does not see files
+    the gateway wrote to /runs after it started."""
+    if not HUB:
+        return fail("ZS_HUB_URL not set")
+    agent, exp = args.agent, args.exp
+    for part in (agent, exp):
+        if not part or "/" in part or ".." in part or part.startswith("."):
+            return fail(f"bad id: {part!r}")
+    if args.runs_cmd == "ls":
+        subdir = args.subdir or ""
+        if subdir and not _safe_rel_path(subdir):
+            return fail(f"bad subdir: {subdir!r}")
+        status, body = hub(f"/runs/{agent}/{exp}/files",
+                           params={"subdir": subdir} if subdir else None)
+        print(json.dumps(body, indent=2))
+        return 0 if status == 200 else 1
+    path = args.path or ""
+    if not _safe_rel_path(path):
+        return fail(f"bad path: {path!r}")
+    query = urllib.parse.urlencode({"path": path})
+    status, text = http_text(f"{HUB}/runs/{agent}/{exp}/file?{query}")
+    if status != 200:
+        return fail(f"could not read /runs/{agent}/{exp}/{path}: HTTP {status}: {text[:300]}")
+    if args.output:
+        target = Path(args.output)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        except OSError as error:
+            return fail(f"could not write {target}: {error}")
+        print(json.dumps({"saved": str(target), "bytes": len(text)}))
+        return 0
+    print(text, end="" if text.endswith("\n") else "\n")
+    return 0
 
 
 def cmd_shared(args) -> int:
@@ -719,6 +764,16 @@ def main() -> int:
     p = sub.add_parser("submit")
     p.add_argument("--exp-id", required=True)
     p.set_defaults(fn=cmd_submit)
+
+    p = sub.add_parser("runs", help="read a run's files through the hub")
+    sub7 = p.add_subparsers(dest="runs_cmd", required=True)
+    g = sub7.add_parser("ls")
+    g.add_argument("--agent", required=True); g.add_argument("--exp", required=True)
+    g.add_argument("--subdir", default="")
+    g = sub7.add_parser("get")
+    g.add_argument("--agent", required=True); g.add_argument("--exp", required=True)
+    g.add_argument("--path", required=True); g.add_argument("-o", "--output", default="")
+    p.set_defaults(fn=cmd_runs)
 
     p = sub.add_parser("shared", help="read /runs/shared through the hub")
     sub6 = p.add_subparsers(dest="shared_cmd", required=True)
