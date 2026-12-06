@@ -34,6 +34,12 @@ WORKER_PIP_PACKAGES = (
     "pillow==13.0.0",
     "matplotlib==3.11.2",
 )
+# CPU torch: workers can import, compile and run tiny CPU smoke tests locally
+# instead of spending a GPU round-trip on every check. GPU-only libs (gsplat
+# CUDA kernels, colmap GPU SIFT) stay in the gateway image. Same torch version
+# as the GPU image (image/base.py), from the CPU wheel index (much smaller).
+TORCH_CPU_INDEX_URL = "https://download.pytorch.org/whl/cpu"
+TORCH_CPU_PACKAGES = ("torch==2.7.1", "torchvision==0.22.1")
 
 
 PERPLEXITY_MCP_PACKAGE = "@perplexity-ai/mcp-server"
@@ -50,6 +56,7 @@ def build_image() -> modal.Image:
         .run_commands(f"npm install -g --ignore-scripts @earendil-works/pi-coding-agent@{PI_VERSION}")
         .run_commands(f"npm install -g {PERPLEXITY_MCP_PACKAGE}")
         .uv_pip_install(*WORKER_PIP_PACKAGES)
+        .uv_pip_install(*TORCH_CPU_PACKAGES, index_url=TORCH_CPU_INDEX_URL)
         .env({"PI_OFFLINE": "1"})
         .workdir(WORKSPACE_DIR)
         .add_local_dir(LOCAL_DIR / "agent", AGENT_DIR, copy=True)

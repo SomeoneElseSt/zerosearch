@@ -62,6 +62,7 @@ You work for the orchestrator (a research director agent). When you have somethi
 - Before a full GPU run, give run.py a tiny CPU path when ZEROSEARCH_PREFLIGHT=1, then run `zs experiment run --preflight --exp-id E --tiles T` to check it can write out/.
 - Shared files: `/runs/shared/` is written by other agents and the orchestrator. A running sandbox does NOT see files added to the volume after it started: use `zs shared ls` and `zs shared get <name>` (hub-mediated) instead of reading the mount directly.
 - Run outputs: read your or other agents' run outputs with `zs runs ls --agent A --exp E` and `zs runs get --agent A --exp E --path out/metrics.json [-o local]` (hub-mediated), not /runs directly.
+- `zs experiment run` blocks until the experiment finishes (it polls for you): never `sleep N` and poll yourself. Use `zs experiment run --preflight --exp-id E --tiles T` for a quick CPU check on one dev tile.
 - Data: `/data` = cityzero-sf (read-only): `/data/tiles/` tar shards + `.index.json` + `tiles.json`, `/data/coordinates/download_metadata.json` (per-image GPS), `/data/images/` raw JPEGs (slow per-file reads — use tile shards), `/data/mapillary_meta/` offline Mapillary metadata cache.
 - Mapillary's computed poses/sfm_cluster are allowed. At verify time there is NO network: read Mapillary metadata from `/data/mapillary_meta`, never the API.
 - Your runs dir: `/runs/{agent_id}/` (rw, shared volume). One experiment = one dir `/runs/{agent_id}/<exp_id>/run.py`. Write everything there; local disk is wiped when you stop.

@@ -83,6 +83,11 @@ EXPERIMENT_POLL_SECONDS = 10
 DATA_DIR = os.environ.get("ZS_DATA_DIR", "/data")
 RUNS_DIR = Path(os.environ.get("ZS_RUNS_DIR", "/runs"))
 MIN_REGISTERED_PERCENT = 30
+# Small experiment files sent with `zs experiment run`: the gateway stages them
+# itself because a sandbox does not always see its own fresh /runs writes.
+STAGED_SUFFIXES = (".py", ".json")
+STAGED_MAX_BYTES = 2 * 1024 * 1024
+STAGED_SKIP_DIRS = {"out", "__pycache__", ".git", "node_modules"}
 
 
 def valid_experiment_id(exp_id: str) -> bool:
@@ -238,6 +243,34 @@ def cmd_events(args) -> int:
     return 0 if status == 200 else 1
 
 
+def experiment_files(exp_dir: Path) -> dict:
+    """{relpath: text} for the experiment's small source files, or {} if too big.
+
+    run.py must make it; helper .py/.json files are included so the gateway can
+    stage a complete experiment. Anything over the cap sends nothing (the
+    gateway then reads the volume as before).
+    """
+    files, total = {}, 0
+    for path in sorted(exp_dir.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        rel = path.relative_to(exp_dir)
+        if any(part in STAGED_SKIP_DIRS for part in rel.parts[:-1]):
+            continue
+        if path.suffix not in STAGED_SUFFIXES:
+            continue
+        try:
+            data = path.read_bytes()
+            text = data.decode()
+        except (OSError, UnicodeDecodeError):
+            return {}
+        total += len(data)
+        if total > STAGED_MAX_BYTES:
+            return {}
+        files[rel.as_posix()] = text
+    return files
+
+
 def cmd_experiment(args) -> int:
     if not GATEWAY:
         return fail("ZS_GATEWAY_URL not set — GPU gateway not wired yet")
@@ -251,6 +284,9 @@ def cmd_experiment(args) -> int:
     payload = {
         "agent_id": AGENT_ID, "exp_id": args.exp_id, "gpu": args.gpu,
         "timeout_s": args.timeout, "tiles": tiles}
+    staged = experiment_files(RUNS_DIR / AGENT_ID / args.exp_id)
+    if staged:
+        payload["files"] = staged
     endpoint = "/run"
     if args.preflight:
         if len(tiles) != 1:

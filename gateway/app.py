@@ -87,7 +87,11 @@ def _experiment_image() -> tuple[modal.Image, bool]:
 
 
 experiment_image, USING_PREBUILT = _experiment_image()
-ctrl_image = modal.Image.debian_slim(python_version="3.12").uv_pip_install("fastapi[standard]")
+ctrl_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .uv_pip_install("fastapi[standard]")
+    .add_local_python_source("exp_files")
+)
 
 app = modal.App(APP_NAME)
 runs_volume = modal.Volume.from_name(RUNS_VOLUME_NAME, create_if_missing=True, version=2)
@@ -798,11 +802,29 @@ def api():
             "prebuilt_image": _sget("gateway_prebuilt_image", USING_PREBUILT),
         }
 
+    def _stage_files(body: dict) -> list[str]:
+        """Write the experiment's small files from the request into /runs.
+
+        A running sandbox may not see its own just-written files on the volume
+        mount, which made the worker fail with no_run_py. The request carries
+        them instead (zs caps the set; this is the server-side guard).
+        """
+        from pathlib import Path
+
+        from exp_files import write_experiment_files
+
+        written = write_experiment_files(Path(RUNS_MOUNT), str(body["agent_id"]),
+                                         str(body["exp_id"]), body.get("files"))
+        if written:
+            runs_volume.commit()
+        return written
+
     @api.post("/run")
     async def submit(request: Request):
         body = await request.json()
         if not isinstance(body, dict) or not body.get("agent_id") or not body.get("exp_id"):
             raise HTTPException(400, "need agent_id and exp_id")
+        _stage_files(body)
         args = {
             "agent_id": body["agent_id"],
             "exp_id": body["exp_id"],
@@ -824,6 +846,7 @@ def api():
         tiles = body.get("tiles")
         if not isinstance(tiles, list) or len(tiles) != 1 or not isinstance(tiles[0], str):
             raise HTTPException(400, "CPU preflight requires exactly one dev tile")
+        _stage_files(body)
         call = await runner.spawn.aio(
             agent_id=body["agent_id"], exp_id=body["exp_id"], tiles=tiles,
             timeout_s=body.get("timeout_s", PREFLIGHT_TIMEOUT_S), cpu_preflight=True,
