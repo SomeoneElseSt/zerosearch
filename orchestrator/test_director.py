@@ -13,6 +13,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "sandbox"))
 
 import briefs  # noqa: E402
+import core  # noqa: E402
 import director  # noqa: E402
 import resume  # noqa: E402
 
@@ -808,6 +809,89 @@ def test_scout_live():
     return "live literature scout ok"
 
 
+def test_log_per_process_filename():
+    import tempfile
+
+    saved_out, saved_err = sys.stdout, sys.stderr
+    original_runs = core.RUNS_DIR
+    with tempfile.TemporaryDirectory() as tmp:
+        core.RUNS_DIR = Path(tmp)
+        try:
+            orch = make_orchestrator({})
+            assert orch.log_path.parent == Path(tmp) / LAUNCH / "logs", orch.log_path
+            assert __import__("re").fullmatch(
+                r"orchestrator-\d{8}T\d{6}Z\.log", orch.log_path.name), orch.log_path
+            orch.log("plain line")
+            assert orch.log_path.read_text().count("plain line") == 1
+            later = core.per_process_log_path(LAUNCH, orch.started_at + 61)
+            assert later != orch.log_path and later.parent == orch.log_path.parent, later
+        finally:
+            core.RUNS_DIR = original_runs
+            sys.stdout, sys.stderr = saved_out, saved_err
+    return "log path: one file per process under logs/, legacy orchestrator.log dropped"
+
+
+def test_problem_line_detection_and_forwarding():
+    problems = ("literature scout skipped: no result", "reviewer call FAILED",
+                "driver error: boom", "Traceback (most recent call last):",
+                "Exception in thread", "timeout waiting for ack",
+                "sandbox unreachable")
+    for line in problems:
+        assert core.is_problem_line(line), line
+    for line in ("main agent spawned", "adopted 2/2 live agents (0 paused)",
+                 "operator steer -> main agent"):
+        assert not core.is_problem_line(line), line
+
+    orch = make_orchestrator({})
+    orch.log_forwarder.hub = orch.hub
+    orch.log("main agent spawned")
+    orch.log("literature scout skipped: no result")
+    orch.log_forwarder.stop()
+    forwarded = [e for e in orch.hub.posted if e["kind"] == "orch_log"]
+    assert len(forwarded) == 1, orch.hub.posted
+    payload = forwarded[0]["payload"]
+    assert "literature scout skipped" in payload["text"], payload
+    assert payload["process_start"] == orch.process_start, payload
+    return "problem lines: detected case-insensitively and forwarded as orch_log events"
+
+
+def test_log_queue_never_blocks_or_raises():
+    class ExplodingHub:
+        def event(self, *args, **kwargs):
+            raise RuntimeError("hub down")
+
+    forwarder = core.HubLogForwarder(ExplodingHub(), process_start="T0", maxsize=2)
+    forwarder._ensure_worker = lambda: None  # no consumer: overflow is deterministic
+    started = time.time()
+    for index in range(10):
+        forwarder.submit(f"line {index}")
+    assert time.time() - started < 1, "submit blocked"
+    assert forwarder.queue.qsize() == 2, forwarder.queue.qsize()
+    assert forwarder.queue.get_nowait() == "line 8"  # oldest dropped
+    assert forwarder.dropped == 8, forwarder.dropped
+
+    live = core.HubLogForwarder(ExplodingHub(), process_start="T0")
+    for index in range(5):
+        live.submit(f"line {index}")
+    live.stop()  # a raising hub must not escape the sender thread either
+    return "hub log queue: bounded, drops oldest, submit never blocks or raises"
+
+
+def test_background_thread_guard():
+    orch = make_orchestrator({})
+    lines = []
+    orch.log = lines.append
+
+    def explode():
+        raise ValueError("scout exploded")
+
+    orch._guarded("literature scout", explode)()
+    assert len(lines) == 1, lines
+    assert "literature scout thread crashed" in lines[0], lines[0]
+    assert "ValueError: scout exploded" in lines[0], lines[0]
+    return "thread guard: uncaught review/scout exceptions logged with traceback"
+
+
 def main():
     checks = (test_forward_reports, test_report_aborts_then_pauses,
               test_turn_settle_forwards_and_pauses, test_continue_and_stop,
@@ -819,7 +903,9 @@ def main():
               test_continue_relaunches_dead_pi, test_driver_queueing,
               test_review_input_builder, test_portfolio_footer, test_reviewer_live,
               test_review_timing, test_scout_parsing_and_selection, test_scout_cadence,
-              test_scout_delivery, test_scout_live)
+              test_scout_delivery, test_scout_live, test_log_per_process_filename,
+              test_problem_line_detection_and_forwarding,
+              test_log_queue_never_blocks_or_raises, test_background_thread_guard)
     for check in checks:
         print("ok:", check())
     print("all director tests passed")

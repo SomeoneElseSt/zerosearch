@@ -14,6 +14,7 @@ import queue
 import sys
 import threading
 import time
+import traceback
 import uuid
 from pathlib import Path
 
@@ -49,10 +50,98 @@ HANDOFF_WAIT_SECONDS = 90  # 2 lease-poll cycles + yield drain margin
 YIELD_DRAIN_SECONDS = 15
 MAIN_STEER_TARGETS = {"main", "orchestrator", "coordinator", "director"}
 SANDBOX_TIMEOUT_SECONDS = 12 * 3600
+# The runs volume is mounted in the orchestrator: commit it often, off the loop.
+COMMIT_INTERVAL_SECONDS = 30
+# Bounded queue of problem lines waiting for the hub (drop oldest on overflow).
+LOG_QUEUE_MAX = 200
+LOG_WORKER_POLL_SECONDS = 1.0
+PROBLEM_MARKERS = ("skipped", "failed", "error", "traceback", "exception",
+                   "timeout", "unreachable")
 
 
 def iso_now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def is_problem_line(message: str) -> bool:
+    """A log line that signals something went wrong (and so must outlive the
+    container): skipped / failed / error / Traceback / exception / timeout /
+    unreachable, case-insensitive."""
+    lowered = str(message).lower()
+    return any(marker in lowered for marker in PROBLEM_MARKERS)
+
+
+def per_process_log_path(launch_id: str, started_at: float) -> Path:
+    """One log file per orchestrator process: a resume starts a new container
+    while the old one is still yielding, and both appending to one file loses
+    lines (volume commits are whole-file last-writer-wins)."""
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(started_at))
+    return RUNS_DIR / launch_id / "logs" / f"orchestrator-{stamp}.log"
+
+
+class HubLogForwarder:
+    """Non-blocking bridge from log() to hub `orch_log` events.
+
+    submit() never blocks and never raises: lines go into a bounded queue read
+    by a daemon sender thread, overflow drops the oldest line, and a failing
+    hub is swallowed.
+    """
+
+    def __init__(self, hub, process_start: str, maxsize: int = LOG_QUEUE_MAX):
+        self.hub = hub
+        self.process_start = process_start
+        self.queue: queue.Queue = queue.Queue(maxsize=maxsize)
+        self.dropped = 0
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    def submit(self, text: str) -> None:
+        try:
+            if self._stop.is_set():
+                return
+            self._ensure_worker()
+            self.queue.put_nowait(text)
+        except queue.Full:
+            self.dropped += 1
+            try:
+                self.queue.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self.queue.put_nowait(text)
+            except queue.Full:
+                pass
+        except Exception:
+            pass
+
+    def _ensure_worker(self) -> None:
+        with self._lock:
+            if self._thread is not None:
+                return
+            self._thread = threading.Thread(target=self._send_loop, daemon=True)
+            self._thread.start()
+
+    def _send_loop(self) -> None:
+        while True:
+            try:
+                text = self.queue.get(timeout=LOG_WORKER_POLL_SECONDS)
+            except queue.Empty:
+                if self._stop.is_set():
+                    return
+                continue
+            try:
+                self.hub.event("orch_log", payload={
+                    "text": text, "process_start": self.process_start})
+            except Exception:
+                pass
+
+    def stop(self, timeout: float = 5.0) -> None:
+        """Send what is queued, then let the sender thread finish."""
+        self._stop.set()
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
 
 
 class Agent:
@@ -349,6 +438,7 @@ class Orchestrator:
         self.agent_max_seconds = int(config.get("agent_max_seconds") or 6 * 3600)
         self.deadline = float(config.get("deadline_epoch") or 0.0)
         self.started_at = time.time()
+        self._proc_started_at = self.started_at
         self.launch_id = config.get("launch_id") or uuid.uuid4().hex
         self.dry_run = bool(config.get("dry_run", False))
         self._superseded = False
@@ -366,8 +456,22 @@ class Orchestrator:
         self.agents: dict[str, Agent] = {}
         self.seq = 0
         self.problem = (REPO_DIR / "PROBLEM.md").read_text() if (REPO_DIR / "PROBLEM.md").exists() else ""
-        self.log_path = Path(config.get("log_path", "/tmp/orchestrator.log"))
+        self.log_path = self._resolve_log_path(config)
+        self.process_start = iso_now()
+        self.log_forwarder = HubLogForwarder(self.hub, self.process_start)
+        self._commit_stop: threading.Event | None = None
+        self._commit_thread: threading.Thread | None = None
         self._tee_stdio()
+
+    def _resolve_log_path(self, config: dict) -> Path:
+        """Per-process log under /runs/<launch>/logs/; the legacy
+        orchestrator.log path only as a fallback where /runs is unavailable."""
+        path = per_process_log_path(self.launch_id, self.started_at)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            return path
+        except OSError:
+            return Path(config.get("log_path") or "/tmp/orchestrator.log")
 
     def _tee_stdio(self) -> None:
         """Mirror container stdout/stderr to /runs/<launch>/container_stdout.log —
@@ -402,12 +506,27 @@ class Orchestrator:
 
     def log(self, message: str) -> None:
         line = f"{iso_now()} {message}"
-        print(line, flush=True)
+        try:
+            print(line, flush=True)
+        except Exception:
+            pass
         try:
             with open(self.log_path, "a") as fh:
                 fh.write(line + "\n")
         except Exception:
             pass
+        if is_problem_line(message):
+            self.log_forwarder.submit(line)
+
+    def _guarded(self, name: str, target):
+        """Wrap a background-thread body: an uncaught exception is logged with
+        its traceback instead of vanishing with the thread."""
+        def guarded() -> None:
+            try:
+                target()
+            except Exception:
+                self.log(f"{name} thread crashed:\n{traceback.format_exc()}")
+        return guarded
 
     # ---- attention events (things only a human can fix) -------------------
 
@@ -672,11 +791,34 @@ class Orchestrator:
             self.log(f"[{agent.id}] sandbox fs tar failed: {error}")
         self._commit_runs()
 
-    def _commit_runs(self) -> None:
+    def _commit_runs(self, report: bool = False) -> None:
         try:
             modal.Volume.from_name(RUNS_VOLUME).commit()
-        except Exception:
-            pass
+        except Exception as error:
+            if report:
+                print(f"{iso_now()} runs volume commit failed: {error}", flush=True)
+
+    def _start_commit_thread(self) -> None:
+        """Commit the runs volume every ~30 s off the main loop."""
+        if self._commit_thread is not None:
+            return
+        self._commit_stop = threading.Event()
+        self._commit_thread = threading.Thread(target=self._commit_loop, daemon=True)
+        self._commit_thread.start()
+
+    def _commit_loop(self) -> None:
+        while not self._commit_stop.wait(COMMIT_INTERVAL_SECONDS):
+            self._commit_runs(report=True)
+
+    def _shutdown_logs(self) -> None:
+        """Stop the commit thread, flush queued problem lines, commit once."""
+        if self._commit_stop is not None:
+            self._commit_stop.set()
+        if self._commit_thread is not None:
+            self._commit_thread.join(timeout=5)
+            self._commit_thread = None
+        self.log_forwarder.stop()
+        self._commit_runs(report=True)
 
     # ---- lease: single-owner handoff ---------------------------------------
 
@@ -763,6 +905,7 @@ class Orchestrator:
             self.log(f"lease ack write failed: {error}")
         self.log(f"yielded to new lease holder — {drained}/{len(live)} "
                  f"drivers drained; agents left running for adoption")
+        self._commit_runs(report=True)
 
     def _lease_lost(self) -> bool:
         if self._state_dict is None or not self.lease_token:

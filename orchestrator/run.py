@@ -105,12 +105,10 @@ def start(args) -> int:
         "agent_max_seconds": args.agent_max_seconds,
         "deadline_epoch": deadline,
         "dry_run": args.dry_run,
-        "log_path": f"/runs/{launch_id}/orchestrator.log",
     }
     if args.resume:
         config["launch_id"] = args.resume
         config["resume_launch_id"] = args.resume
-        config["log_path"] = f"/runs/{args.resume}/orchestrator.log"
         # Flags left at defaults are rebuilt from durable state, not trusted.
         config["_explicit"] = {
             "population": args.population != 2,

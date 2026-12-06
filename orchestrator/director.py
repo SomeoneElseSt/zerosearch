@@ -95,7 +95,6 @@ class DirectorOrchestrator(core.Orchestrator):
         self._report_since: str | None = None
         self._pending_to_main: list[str] = []
         self._acks: list[tuple[float, str]] = []  # success notes, batched to main
-        self._proc_started_at = time.time()
         self._last_main_spawn = 0.0
         self._last_review_at = 0.0
         # First review early (frequent resumes used to reset a 30-min timer
@@ -694,7 +693,8 @@ class DirectorOrchestrator(core.Orchestrator):
         if self._review_thread is not None and self._review_thread.is_alive():
             return
         self._next_review = time.time() + reviewer.REVIEW_INTERVAL_SECONDS
-        self._review_thread = threading.Thread(target=self._run_review, daemon=True)
+        self._review_thread = threading.Thread(
+            target=self._guarded("fresh-eyes review", self._run_review), daemon=True)
         self._review_thread.start()
 
     def _review_input(self) -> str:
@@ -732,7 +732,8 @@ class DirectorOrchestrator(core.Orchestrator):
         if self._scout_thread is not None and self._scout_thread.is_alive():
             return
         self._next_scout = time.time() + scout.SCOUT_INTERVAL_SECONDS
-        self._scout_thread = threading.Thread(target=self._run_scout, daemon=True)
+        self._scout_thread = threading.Thread(
+            target=self._guarded("literature scout", self._run_scout), daemon=True)
         self._scout_thread.start()
 
     def _run_scout(self) -> None:
@@ -811,6 +812,15 @@ class DirectorOrchestrator(core.Orchestrator):
         return True
 
     def run(self) -> int:
+        """Run the director loop; the log commit thread and queued hub lines
+        are always flushed on the way out (shutdown, yield, or deadline)."""
+        self._start_commit_thread()
+        try:
+            return self._run()
+        finally:
+            self._shutdown_logs()
+
+    def _run(self) -> int:
         self.log(f"director orchestrator start: pop={self.population_size} "
                  f"hub={self.hub_url or 'NONE'} gateway={self.gateway_url or 'NONE'} "
                  f"deadline={time.strftime('%H:%M', time.gmtime(self.deadline))}Z "
