@@ -67,12 +67,16 @@ class FakeAgent:
         self.submit_soft_steered = False
         self.submit_hard_steered = False
         self.nudges = 0
+        self.send_ok = True
+        self.proc_alive = None  # None: alive iff running
 
     def send(self, command):
         self.sent.append(command)
-        return True
+        return self.send_ok
 
     def proc_running(self):
+        if self.proc_alive is not None:
+            return self.proc_alive
         return self.state == "running"
 
 
@@ -164,6 +168,7 @@ def test_continue_and_stop():
     sub, main = orch.agents[SUB_ID], orch.agents[MAIN_ID]
     sub.state = "paused"
     sub.paused_at = time.time()
+    sub.proc_alive = True  # the driver is still alive: no relaunch needed
     orch._execute_main_commands()
     assert sub.sent == [{"cmd": "prompt", "message": "try the GPS prior"}], sub.sent
     assert sub.state == "running", sub.state
@@ -536,6 +541,89 @@ def test_adopt_tolerates_incomplete_snapshot():
     return "adopt: an incomplete snapshot entry (no skills/direction/max_seconds) still builds an agent"
 
 
+def test_continue_relaunches_dead_pi():
+    events = {"main_continue": [event("main_continue", MAIN_ID,
+                                      {"agent_id": SUB_ID, "message": "go on"})]}
+    orch = make_orchestrator(events)
+    sub, main = orch.agents[SUB_ID], orch.agents[MAIN_ID]
+    sub.state = "paused"
+    sub.paused_at = time.time()
+    relaunched = []
+    sub.saved_session = lambda: "session-1"
+    sub.relaunch = lambda session="": (relaunched.append(session), True)[1]
+    orch._execute_main_commands()
+    assert relaunched == ["session-1"], relaunched
+    assert sub.sent == [{"cmd": "prompt", "message": "go on"}], sub.sent
+    assert sub.state == "running", sub.state
+    assert any("Continued" in text for _, text in orch._acks), orch._acks
+    assert main.sent == [], main.sent
+
+    # The sandbox refuses input: main is told at once, the agent stays paused,
+    # and nothing is acked.
+    orch2 = make_orchestrator(events)
+    sub2, main2 = orch2.agents[SUB_ID], orch2.agents[MAIN_ID]
+    sub2.state = "paused"
+    sub2.paused_at = time.time()
+    sub2.saved_session = lambda: "session-2"
+    sub2.relaunch = lambda session="": True
+    sub2.send_ok = False
+    orch2._execute_main_commands()
+    assert sub2.state == "paused", sub2.state
+    assert not orch2._acks, orch2._acks
+    assert "Continue failed" in main2.sent[-1]["message"], main2.sent
+
+    # Relaunch impossible: same loud failure, no ack.
+    orch3 = make_orchestrator(events)
+    sub3, main3 = orch3.agents[SUB_ID], orch3.agents[MAIN_ID]
+    sub3.state = "paused"
+    sub3.paused_at = time.time()
+    sub3.saved_session = lambda: ""
+    sub3.relaunch = lambda session="": False
+    orch3._execute_main_commands()
+    assert sub3.state == "paused" and not orch3._acks, (sub3.state, orch3._acks)
+    assert "Continue failed" in main3.sent[-1]["message"], main3.sent
+    return "continue: relaunches a dead Pi on the saved session, acks only on a successful write, fails loudly"
+
+
+def test_driver_queueing():
+    import json as _json
+
+    import driver
+
+    d = driver.PiDriver.__new__(driver.PiDriver)
+    d.pi = None
+    d.busy = False
+    d.prompt_inflight = False
+    sent = []
+    d.send_pi = sent.append
+
+    d.handle_command(_json.dumps({"cmd": "prompt", "message": "one"}))
+    d.handle_command(_json.dumps({"cmd": "prompt", "message": "two"}))
+    assert "streamingBehavior" not in sent[0], sent[0]
+    assert sent[1].get("streamingBehavior") == "followUp", sent[1]
+
+    d.busy = False
+    d.prompt_inflight = False
+    d.handle_command(_json.dumps({"cmd": "steer", "message": "idle steer"}))
+    assert sent[2] == {"type": "prompt", "message": "idle steer"}, sent[2]
+
+    d.busy = True
+    d.handle_command(_json.dumps({"cmd": "steer", "message": "mid-turn"}))
+    assert sent[3] == {"type": "steer", "message": "mid-turn"}, sent[3]
+
+    d.busy = False
+    d.prompt_inflight = True
+    d.turns = 0
+    original_emit = driver.emit
+    driver.emit = lambda record: None
+    try:
+        d.handle_record({"type": "agent_settled"})
+    finally:
+        driver.emit = original_emit
+    assert d.prompt_inflight is False and d.busy is False
+    return "driver: a prompt while processing is queued as followUp, idle steer becomes a prompt"
+
+
 def main():
     checks = (test_forward_reports, test_report_aborts_then_pauses,
               test_turn_settle_forwards_and_pauses, test_continue_and_stop,
@@ -543,7 +631,8 @@ def main():
               test_main_respawn, test_restart_prompt, test_subagent_prompt,
               test_resume_dedupe, test_dedupe_snapshot, test_no_budget_kill,
               test_resume_live_launch_shape, test_deprecated_mode_flag_still_parses,
-              test_snapshot_volume_fallback, test_adopt_tolerates_incomplete_snapshot)
+              test_snapshot_volume_fallback, test_adopt_tolerates_incomplete_snapshot,
+              test_continue_relaunches_dead_pi, test_driver_queueing)
     for check in checks:
         print("ok:", check())
     print("all director tests passed")

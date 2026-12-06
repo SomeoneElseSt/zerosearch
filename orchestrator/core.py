@@ -258,6 +258,32 @@ class Agent:
 
     # ---- control -------------------------------------------------------
 
+    def saved_session(self) -> str:
+        """The Pi session to resume: known id, else the newest session file in the sandbox."""
+        if self.session_id:
+            return self.session_id
+        if not self.sandbox:
+            return ""
+        try:
+            _, out, _ = pi_sandbox.run(self.sandbox, resume.SESSIONS_LS)
+            return (out or "").strip()
+        except Exception as error:
+            self.log(f"[{self.id}] session lookup failed: {error}")
+            return ""
+
+    def relaunch(self, session: str = "") -> bool:
+        """Start a fresh driver process in the SAME sandbox (Pi exits when a turn
+        ends, so a paused sandbox can hold no live process)."""
+        if not self.sandbox:
+            return False
+        try:
+            self._launch_driver(session=session)
+        except Exception as error:
+            self.log(f"[{self.id}] driver relaunch failed: {error}")
+            return False
+        self.log(f"[{self.id}] driver relaunched session={'yes' if session else 'fresh'}")
+        return True
+
     def proc_running(self) -> bool:
         """poll() on a dead sandbox raises NotFoundError — treat as exited.
         Never let it crash a supervise thread (zombie-state wedge, 04:21Z)."""

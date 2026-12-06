@@ -92,6 +92,9 @@ class PiDriver:
         self.turns = 0
         self.switched = False
         self.pending_continue = False
+        # A prompt we sent whose turn has not settled yet: the next prompt must
+        # be a followUp even if the agent_start record has not arrived yet.
+        self.prompt_inflight = False
 
     def send_pi(self, command: dict) -> None:
         self.pi.stdin.write(json.dumps(command).encode() + b"\n")
@@ -118,11 +121,20 @@ class PiDriver:
         cmd = command.get("cmd")
         if cmd == "prompt":
             request = {"type": "prompt", "message": command["message"]}
-            if self.busy:
+            # Pi rejects a prompt while it is processing unless we say how to
+            # queue it ("Agent is already processing..."). busy can lag behind
+            # Pi, so also treat an unsettled prompt of ours as busy.
+            if self.busy or self.prompt_inflight:
                 request["streamingBehavior"] = command.get("streaming_behavior", "followUp")
+            self.prompt_inflight = True
             self.send_pi(request)
         elif cmd == "steer":
-            self.send_pi({"type": "steer", "message": command["message"]})
+            if self.busy or self.prompt_inflight:
+                self.send_pi({"type": "steer", "message": command["message"]})
+            else:
+                # No active turn: Pi rejects a steer, deliver it as a prompt.
+                self.prompt_inflight = True
+                self.send_pi({"type": "prompt", "message": command["message"]})
         elif cmd == "follow_up":
             self.send_pi({"type": "follow_up", "message": command["message"]})
         elif cmd == "abort":
@@ -155,6 +167,7 @@ class PiDriver:
             return
         if kind == "agent_settled":
             self.busy = False
+            self.prompt_inflight = False
             self.turns += 1
             return
         if kind == "auto_retry_start":

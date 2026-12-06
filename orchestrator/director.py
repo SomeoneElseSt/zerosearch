@@ -458,12 +458,26 @@ class DirectorOrchestrator(core.Orchestrator):
         if not message:
             self._reply_main(main, "Continue failed: --message is required.")
             return
+        self._drain_records(agent)  # stale records of the aborted turn
+        # Pi exits when its turn ends: a paused sandbox may hold no live process.
+        # Relaunch on the saved session BEFORE the state flips back to running,
+        # so the old watchdog cannot see a dead proc and retire the sandbox.
+        if not agent.proc_running() and not agent.relaunch(agent.saved_session()):
+            self._reply_main(main, (
+                f"Continue failed for {agent_id}: could not relaunch Pi in its "
+                f"sandbox. Use `zs stop --agent {agent_id} --reason ..` and spawn a "
+                f"fresh agent instead."))
+            return
+        if not agent.send({"cmd": "prompt", "message": message}):
+            self._reply_main(main, (
+                f"Continue failed for {agent_id}: the sandbox is not accepting "
+                f"input. Use `zs stop --agent {agent_id} --reason ..` and spawn a "
+                f"fresh agent instead."))
+            return
         agent.state = "running"
         agent.paused_at = 0
         agent.pause_reason = ""
         agent.abort_requested = False
-        self._drain_records(agent)  # stale records of the aborted turn
-        agent.send({"cmd": "prompt", "message": message})
         if getattr(agent, "supervised", False):
             agent.resupervise = True  # the winding-down thread restarts supervision
         else:
