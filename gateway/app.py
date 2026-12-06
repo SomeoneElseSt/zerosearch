@@ -87,6 +87,7 @@ def _experiment_image() -> tuple[modal.Image, bool]:
 
 
 experiment_image, USING_PREBUILT = _experiment_image()
+experiment_image = experiment_image.add_local_python_source("exp_files")
 ctrl_image = (
     modal.Image.debian_slim(python_version="3.12")
     .uv_pip_install("fastapi[standard]")
@@ -385,14 +386,26 @@ def _run_preflight(source_dir, agent_id: str, exp_id: str, tile: str, timeout_s:
     },
     cpu=2, memory=4096, timeout=PREFLIGHT_TIMEOUT_S + 30, max_containers=4,
 )
-def worker_preflight(agent_id: str, exp_id: str, tile: str, timeout_s: int) -> dict:
+def worker_preflight(agent_id: str, exp_id: str, tile: str, timeout_s: int,
+                     files: dict | None = None) -> dict:
+    import tempfile
     from pathlib import Path
 
-    runs_volume.reload()
+    from exp_files import write_experiment_files
+
+    try:
+        runs_volume.reload()
+    except Exception as error:
+        print(f"preflight volume reload failed: {error}")
+    with tempfile.TemporaryDirectory(prefix="zs-staged-") as staged:
+        # Files sent with the request win: the volume view can be stale.
+        if write_experiment_files(Path(staged), agent_id, exp_id, files):
+            return _run_preflight(Path(staged) / agent_id / exp_id, agent_id, exp_id, tile, timeout_s)
     return _run_preflight(Path(RUNS_MOUNT) / agent_id / exp_id, agent_id, exp_id, tile, timeout_s)
 
 
-def _worker(agent_id: str, exp_id: str, tiles: list[str], timeout_s: int) -> dict:
+def _worker(agent_id: str, exp_id: str, tiles: list[str], timeout_s: int,
+            files: dict | None = None) -> dict:
     """Runs inside the GPU/CPU container: executes run.py with a timeout."""
     import os
     import shutil
@@ -400,11 +413,15 @@ def _worker(agent_id: str, exp_id: str, tiles: list[str], timeout_s: int) -> dic
     import time
     from pathlib import Path
 
+    from exp_files import write_experiment_files
+
     entered = time.time()
     try:
         runs_volume.reload()
-    except Exception:
-        pass
+    except Exception as error:
+        print(f"worker volume reload failed: {error}")
+    # Files sent with the request win: a warm container's volume view can be stale.
+    write_experiment_files(Path(RUNS_MOUNT), agent_id, exp_id, files)
     work_dir = Path(RUNS_MOUNT) / agent_id / exp_id
     run_py = work_dir / "run.py"
     if not run_py.exists():
@@ -533,6 +550,7 @@ def run_experiment(
     queue_wait_s: float = DEFAULT_QUEUE_WAIT_S,
     justification: str = "",
     cpu_preflight: bool = False,
+    files: dict | None = None,
 ) -> dict:
     import re
     import time
@@ -578,7 +596,7 @@ def run_experiment(
             return _reject("invalid_tiles", "CPU preflight requires a known dev tile")
         limit = max(1, min(int(timeout_s), PREFLIGHT_TIMEOUT_S))
         try:
-            return {**result, **worker_preflight.remote(agent_id, exp_id, tile, limit)}
+            return {**result, **worker_preflight.remote(agent_id, exp_id, tile, limit, files)}
         except Exception as exc:
             return _reject("preflight_failed", str(exc)[-STDOUT_TAIL_BYTES:])
     preflight = launch.get("preflight", False)
@@ -628,9 +646,10 @@ def run_experiment(
 
     try:
         runs_volume.reload()
-    except Exception:
-        pass
-    if not (Path(RUNS_MOUNT) / agent_id / exp_id / "run.py").exists():
+    except Exception as error:
+        print(f"dispatcher volume reload failed: {error}")
+    sent_run_py = isinstance(files, dict) and "run.py" in files
+    if not sent_run_py and not (Path(RUNS_MOUNT) / agent_id / exp_id / "run.py").exists():
         return _reject("no_run_py", f"/runs/{agent_id}/{exp_id}/run.py not found")
 
     requested_gpu = f"{base}:{count}" if count > 1 else base
@@ -683,7 +702,7 @@ def run_experiment(
         fn = WORKER_FUNCS[base]
         if count > 1:
             fn = fn.with_options(gpu=f"{base}:{count}")
-        call = fn.spawn(agent_id, exp_id, tiles, timeout_s)
+        call = fn.spawn(agent_id, exp_id, tiles, timeout_s, files)
         call_id = call.object_id
         try:
             out = call.get(timeout=timeout_s + 120)
@@ -834,6 +853,7 @@ def api():
             "gpu_count": body.get("gpu_count", 1),
             "queue_wait_s": body.get("queue_wait_s", DEFAULT_QUEUE_WAIT_S),
             "justification": body.get("justification", ""),
+            "files": body.get("files") if isinstance(body.get("files"), dict) else None,
         }
         call = await runner.spawn.aio(**args)
         return {"call_id": call.object_id}
@@ -850,6 +870,7 @@ def api():
         call = await runner.spawn.aio(
             agent_id=body["agent_id"], exp_id=body["exp_id"], tiles=tiles,
             timeout_s=body.get("timeout_s", PREFLIGHT_TIMEOUT_S), cpu_preflight=True,
+            files=body.get("files") if isinstance(body.get("files"), dict) else None,
         )
         return {"call_id": call.object_id}
 
