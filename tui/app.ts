@@ -61,7 +61,10 @@ function header(frame: Frame, rect: { x: number; y: number; columns: number; row
 function footer(frame: Frame, y: number, columns: number, S: Derived | null) {
 	const left = DEADLINE.getTime() - Date.now();
 	const countdown = left > 0 ? `${Math.floor(left / 3.6e6)}h ${Math.floor((left % 3.6e6) / 6e4)}m to deadline` : "deadline reached";
-	const mid = S ? `spent ${fmtMoney(S.spent)}/$150 · gpu ${S.gpuNow}/8 · ${countdown}` : countdown;
+	const billed = S?.billing;
+	const spentTotal = billed ? billed.total : S?.spent;
+	const spendCap = billed?.cap || 400; // launch global cap (05:32Z resume)
+	const mid = S ? `spent ${fmtMoney(spentTotal || 0)}/$${spendCap}${billed ? "" : " est."} · gpu ${S.gpuNow}/8 · ${countdown}` : countdown;
 	const s = ` ${mid}  ·  1-4/tab views · ↑↓/pgdn scroll · ←→ filter · r refresh · q quit `;
 	text(frame, 0, y, truncate(s, columns), { fg: C.muted });
 	if (store.lastError) text(frame, Math.max(0, columns - 12), y, " api error ", { fg: C.red });

@@ -155,9 +155,15 @@ Recent agent findings (experiment summaries; newest last):
 Current candidates with verdicts (pass/fail from the verifier + Elo rating):
 {candidates}
 
+Submission state (candidate_submitted per agent — an agent with no submission
+is NOT finished, weigh that when judging its line's maturity):
+{submissions}
+
 Pick the ONE experiment lineage most worth giving children to. Judge the MECHANISM
 in the summaries — a failed verdict with a promising idea is still pickable; do not
-just take the highest rating. Reply with ONLY one JSON object:
+just take the highest rating. When verdicts exist, prefer them; when none do, pick
+from experiment results + findings (registered fraction, mechanism quality in the
+summaries) — exploit starts before the first verdict. Reply with ONLY one JSON object:
 {{"exp_id": "<exp id>", "agent_id": "<agent id>", "reason": "<one sentence>"}}
 Reply {{"exp_id": null}} if nothing shown is worth building on.
 
@@ -177,7 +183,8 @@ body must stand alone as instructions for an agent that has never seen the findi
 def pick_promising(model_id: str, findings: list[dict], candidates: list[dict],
                    on_429=None, on_attention=None, base_url: str = INFERENCE_URL,
                    reasoning_effort: str | None = None,
-                   extra_notes: str = "") -> dict | None:
+                   extra_notes: str = "",
+                   submissions: dict | None = None) -> dict | None:
     """Main agent selection: LLM reads recent summaries + verdicts, picks a parent.
     Returns None on call failure (caller fails over), {"exp_id": None} when the
     model says nothing is worth building on."""
@@ -198,7 +205,8 @@ def pick_promising(model_id: str, findings: list[dict], candidates: list[dict],
     ]
     prompt = PICK_PROMISING_PROMPT.format(
         findings=json.dumps(findings_digest, separators=(",", ":")),
-        candidates=json.dumps(candidates_digest, separators=(",", ":")))
+        candidates=json.dumps(candidates_digest, separators=(",", ":")),
+        submissions=json.dumps(submissions or {}, separators=(",", ":")))
     if extra_notes:
         prompt += "\n\nStanding notes from the seed book:\n" + extra_notes
     sem = semaphore_for(model_id)

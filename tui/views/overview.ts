@@ -45,7 +45,7 @@ function activityLines(S: Derived): Line[] {
 
 export function draw(frame: Frame, rect: Rect, S: Derived) {
 	const [statsRect, bodyRect] = split(rect, "rows", [6, -1], 1);
-	const cards = split(statsRect, "columns", [-1, -1, -1, -1, -1], 1);
+	const cards = split(statsRect, "columns", [-1, -1, -1, -1, -1, -1], 1);
 	const ags = [...S.agents.values()];
 	const byStatus = (s: string) => ags.filter((a) => a.status === s).length;
 
@@ -54,14 +54,16 @@ export function draw(frame: Frame, rect: Rect, S: Derived) {
 	if (cards[1].rows > 4) drawMeter(frame, { x: cards[1].x + 1, y: cards[1].y + 4, columns: cards[1].columns - 2, rows: 1 }, S.gpuNow / GPU_CAP, { style: { fg: C.blue } });
 	statCard(frame, cards[2], "experiments", `${S.experiments}`, `${Object.keys(S.byGpu).length ? "on " + Object.keys(S.byGpu).map(gpuKey).join(", ") : "none yet"}`);
 	statCard(frame, cards[3], "verifier passes", `${S.passes} / ${S.verdicts}`, `${S.promotions.length} new bests`);
+	const delivered = ags.filter((a) => a.submitted).length;
+	statCard(frame, cards[4], "submitted", `${S.submitted} / ${ags.length} agents`, `${delivered} agent${delivered === 1 ? "" : "s"} delivered`);
 	const billed = S.billing;
 	const spentTotal = billed ? billed.total : S.spent;
 	const spendCap = billed?.cap || SPEND_CAP;
 	const spendSub = S.killswitch ? "KILLSWITCH ON"
 		: billed ? Object.entries(billed.by_item).filter(([, v]) => v >= 0.01).slice(0, 2).map(([k, v]) => `${k.replace(/^(ep-)?zerosearch-/, "")} ${fmtMoney(v)}`).join(" · ") + ` · GPU est. ${fmtMoney(S.spent)}`
 		: `${Math.min(100, (spentTotal / spendCap) * 100).toFixed(0)}% of cap · GPU experiments (est.)`;
-	statCard(frame, cards[4], billed ? "spent (modal billing)" : "spent", `${fmtMoney(spentTotal)} / $${spendCap}`, spendSub, S.killswitch ? { fg: C.red, bold: true } : { fg: C.muted });
-	if (cards[4].rows > 4) drawMeter(frame, { x: cards[4].x + 1, y: cards[4].y + 4, columns: cards[4].columns - 2, rows: 1 }, Math.min(1, spentTotal / spendCap), { style: { fg: spentTotal > spendCap * 0.8 ? C.red : C.green } });
+	statCard(frame, cards[5], billed ? "spent (modal billing)" : "spent", `${fmtMoney(spentTotal)} / $${spendCap}`, spendSub, S.killswitch ? { fg: C.red, bold: true } : { fg: C.muted });
+	if (cards[5].rows > 4) drawMeter(frame, { x: cards[5].x + 1, y: cards[5].y + 4, columns: cards[5].columns - 2, rows: 1 }, Math.min(1, spentTotal / spendCap), { style: { fg: spentTotal > spendCap * 0.8 ? C.red : C.green } });
 
 	const [left, right] = split(bodyRect, "columns", [-1, -1], 1);
 
@@ -82,7 +84,7 @@ export function draw(frame: Frame, rect: Rect, S: Derived) {
 	text(frame, champInner.x, champInner.y, champ ? `♛ ${champ.id}` : "—", { fg: C.amber, bold: true });
 	if (champ) {
 		text(frame, champInner.x, champInner.y + 1, champ.idea?.title || "waiting for the first verified result", { fg: C.slate });
-		text(frame, champInner.x, champInner.y + 2, `${champ.wins} matchups won · ${champ.passes} passes · ${fmtMoney(champ.spent)} of $30`, { fg: C.muted });
+		text(frame, champInner.x, champInner.y + 2, `${champ.wins} matchups won · ${champ.passes} passes · ${fmtMoney(champ.spent)} spent`, { fg: C.muted });
 		if (champInner.rows > 4) text(frame, champInner.x, champInner.y + 3, `skills: ${champ.skills.join(", ") || "none"}`, { fg: C.violet });
 		if (champInner.rows > 5) text(frame, champInner.x, champInner.y + 4, `${champ.mode}${champ.parents.length ? " of " + champ.parents.map(shortId).join(" × ") : ""} · island ${champ.island}`, { fg: C.muted });
 	} else {

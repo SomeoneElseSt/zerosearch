@@ -37,6 +37,8 @@ export function describe(e: Ev): [string, string] {
 			return [`Experiment ${p.exp_id || ""} ${p.status || "finished"}`, `${e.gpu_type || "CPU"} · ${fmtMoney(e.cost_usd)}${p.note ? " · " + p.note : ""}`];
 		case "candidate_submitted":
 			return [`Submitted ${p.exp_id || ""} for judging`, ""];
+		case "candidate_rejected":
+			return [`Submission rejected: ${p.exp_id || ""}`, p.reason || ""];
 		case "verdict":
 			return [p.pass ? "Verifier: pass" : "Verifier: fail", `${p.exp_id || ""}${p.beats_champion ? " · beats the current best" : ""}${p.reason ? " · " + p.reason : ""}`];
 		case "promoted":
@@ -50,7 +52,9 @@ export function describe(e: Ev): [string, string] {
 		case "skill_created":
 			return [`Main agent authored skill “${p.name || "?"}”`, [p.description, p.evidence?.length ? `evidence: ${p.evidence.join(", ")}` : ""].filter(Boolean).join(" · ")];
 		case "nudge":
-			return [`Nudged ${e.agent_id || ""}`, p.operator ? `operator: ${p.message || ""}` : p.reason || ""];
+			return p.by === "main_agent"
+				? [`Main agent steered ${e.agent_id || ""}`, `${p.message || ""}${p.reason ? " · why: " + p.reason : ""}`]
+				: [`Nudged ${e.agent_id || ""}`, p.operator ? `operator: ${p.message || ""}` : p.reason || ""];
 		case "agent_killed":
 			return [`Killed ${e.agent_id}`, p.reason || ""];
 		case "agent_finished":

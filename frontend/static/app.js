@@ -26,6 +26,7 @@ const ICONS = {
   gpu: '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
   flask: '<path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7 15h10"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   crown: '<path d="m2 7 5 5 5-8 5 8 5-5-2 12H4z"/>',
   spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>',
@@ -56,10 +57,10 @@ const gpuChip = (g, n) => `<span class="gpu gpu-${esc(gpuKey(g))}">${icon("gpu")
 function derive(events, extra, mode) {
   const agents = new Map();
   const ensure = (id) => {
-    if (!agents.has(id)) agents.set(id, { id, parents: [], gen: 0, island: 0, skills: [], status: "running", idea: null, experiments: [], gpus: {}, spent: 0, verdicts: [], wins: 0, passes: 0, best: null, findings: [], spawned: null, mode: "seed", reason: "", provider: null, events: [] });
+    if (!agents.has(id)) agents.set(id, { id, parents: [], gen: 0, island: 0, skills: [], status: "running", idea: null, experiments: [], gpus: {}, spent: 0, verdicts: [], wins: 0, passes: 0, best: null, findings: [], spawned: null, mode: "seed", reason: "", provider: null, events: [], submitted: 0 });
     return agents.get(id);
   };
-  const S = { agents, events, main: [], attention: [], findings: [], open: new Map(), spent: 0, experiments: 0, passes: 0, verdicts: 0, champion: null, promotions: [], passSeries: [], now: new Date(), gpuNow: 0, byGpu: {} };
+  const S = { agents, events, main: [], attention: [], findings: [], open: new Map(), spent: 0, experiments: 0, passes: 0, verdicts: 0, champion: null, promotions: [], passSeries: [], now: new Date(), gpuNow: 0, byGpu: {}, submitted: 0 };
   for (const e of events) {
     const id = e.agent_id;
     const p = e.payload || {};
@@ -88,6 +89,8 @@ function derive(events, extra, mode) {
         S.experiments++; a.experiments.push({ exp: p.exp_id, gpu: e.gpu_type, status: p.status, t: e.t, cost: e.cost_usd });
         const g = gpuKey(e.gpu_type); a.gpus[g] = (a.gpus[g] || 0) + 1; S.byGpu[g] = (S.byGpu[g] || 0) + 1; break;
       }
+      case "candidate_submitted": S.submitted++; a.submitted++; S.main.push(e); break;
+      case "candidate_rejected": S.main.push(e); break;
       case "verdict":
         S.verdicts++; a.verdicts.push({ ...p, t: e.t });
         if (p.pass) { a.passes++; S.passes++; S.passSeries.push(e.t); }
@@ -440,6 +443,7 @@ function pageOverview() {
     ${statCard("gpu", "GPUs in use", `${S.gpuNow}<small> / ${GPU_CAP}</small>`, `<div class="bar" style="width:100%"><div style="width:${(100 * S.gpuNow) / GPU_CAP}%;background:var(--gpu-l40s)"></div></div>`)}
     ${statCard("flask", "Experiments", S.experiments, gpuSub)}
     ${statCard("check", "Verifier passes", `${S.passes}<small> / ${S.verdicts}</small>`, `${S.promotions.length} new bests`)}
+    ${statCard("up", "Submitted", `${S.submitted}<small> / ${ags.length} agents</small>`, `${ags.filter((a) => a.submitted).length} agent(s) delivered`)}
     ${spentCard(S)}
   </div>
   <div class="card">
@@ -530,8 +534,10 @@ const KIND_TEXT = {
   promoted: (e) => [`New best: ${e.agent_id}`, e.payload?.caption || ""],
   finding: (e) => ["Finding", e.payload?.text],
   skill_injected: (e) => { const sks = e.payload?.skills || (e.payload?.skill ? [e.payload.skill] : []); return [`Injected skill${sks.length > 1 ? "s" : ""} ${sks.map((k) => `“${k}”`).join(", ")} into ${e.agent_id}`, e.payload?.reason]; },
-  nudge: (e) => [`Nudged ${e.agent_id || ""}`, e.payload?.operator ? `operator: ${e.payload?.message || ""}` : e.payload?.reason],
+  nudge: (e) => [e.payload?.by === "main_agent" ? `Main agent steered ${e.agent_id || ""}` : `Nudged ${e.agent_id || ""}`, e.payload?.operator ? `operator: ${e.payload?.message || ""}` : (e.payload?.by === "main_agent" ? `${e.payload?.message || ""}${e.payload?.reason ? " · why: " + e.payload.reason : ""}` : e.payload?.reason)],
   operator_steer: (e) => { const p = e.payload || {}; return [`Operator steer → ${p.target || p.agent_id || "?"}`, p.message || ""]; },
+  supervisor_review: (e) => [`Main agent review: ${(e.payload?.actions || []).length} action(s)`, e.payload?.assessment || ""],
+  candidate_rejected: (e) => [`Submission rejected: ${e.payload?.exp_id || ""}`, e.payload?.reason || ""],
   agent_killed: (e) => [`Killed ${e.agent_id}`, e.payload?.reason],
   agent_finished: (e) => [`${e.agent_id} finished`, e.payload?.reason],
   gpu_decision: (e) => [`GPU ${e.payload?.granted || e.gpu_type} granted to ${e.agent_id}`, `asked ${e.payload?.requested || "?"} · ${e.payload?.reason || ""}`],

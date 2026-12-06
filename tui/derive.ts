@@ -33,6 +33,7 @@ export interface Agent {
 	reason: string;
 	provider: string | null;
 	events: Ev[];
+	submitted: number;
 	activeGpu?: string | null;
 	method?: string;
 	lastEv?: Ev;
@@ -58,6 +59,7 @@ export interface Derived {
 	experiments: number;
 	passes: number;
 	verdicts: number;
+	submitted: number;
 	champion: string | null;
 	promotions: { t: string; agent: string; caption: string; level?: string }[];
 	passSeries: string[];
@@ -77,14 +79,14 @@ export function derive(events: Ev[], extra: { agents?: any[]; leaderboard?: any[
 	const ensure = (id: string) => {
 		let a = agents.get(id);
 		if (!a) {
-			a = { id, parents: [], gen: 0, island: 0, skills: [], status: "running", idea: null, experiments: [], gpus: {}, spent: 0, verdicts: [], wins: 0, passes: 0, best: null, findings: [], spawned: null, mode: "seed", reason: "", provider: null, events: [] };
+			a = { id, parents: [], gen: 0, island: 0, skills: [], status: "running", idea: null, experiments: [], gpus: {}, spent: 0, verdicts: [], wins: 0, passes: 0, best: null, findings: [], spawned: null, mode: "seed", reason: "", provider: null, events: [], submitted: 0 };
 			agents.set(id, a);
 		}
 		return a;
 	};
 	const S: Derived = {
 		agents, events, main: [], attention: [], findings: [], open: new Map(), spent: 0, experiments: 0,
-		passes: 0, verdicts: 0, champion: null, promotions: [], passSeries: [], now: new Date(),
+		passes: 0, verdicts: 0, submitted: 0, champion: null, promotions: [], passSeries: [], now: new Date(),
 		gpuNow: 0, byGpu: {}, killswitch: false, leaderboard: [], selections: [], billing: null,
 	};
 	for (const e of events) {
@@ -129,6 +131,12 @@ export function derive(events: Ev[], extra: { agents?: any[]; leaderboard?: any[
 				S.byGpu[g] = (S.byGpu[g] || 0) + 1;
 				break;
 			}
+			case "candidate_submitted":
+				S.submitted++; a.submitted++; S.main.push(e);
+				break;
+			case "candidate_rejected":
+				S.main.push(e);
+				break;
 			case "verdict":
 				S.verdicts++;
 				a.verdicts.push({ ...p, t: e.t });

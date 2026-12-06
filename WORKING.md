@@ -703,3 +703,44 @@ Recovery: all 7 killed agents' pi sessions + rpc + sandbox_fs.tar.gz ARE
 archived on /runs/<agent>/session/ (verified). The 5 adopted + a0-g0-013 are
 live under the wedged call; a resume supersedes it via the global key, it
 exits cleanly at its next poll, and adoption relaunches drivers on sessions.
+
+## 2026-12-05 21:10 PST — mapillary_meta cache wrapped (buoyant-betta)
+
+`/data/mapillary_meta/` on cityzero-sf is live with loader.py + README.md +
+manifest.json (agents already confirmed reading it: cluster-shot poses decode,
+100% coverage on their tiles).
+
+Cached now: subset_meta 6,744/6,744 (dev+hidden tiles, image-keyed, no tile
+labels), clusters 3,347, meshes 5,972 (~89% subset), detections 6,744,
+img2shot 19,353 matches. Citywide `images/` is PARTIAL (188/512 shards ≈
+211k recs) — the parallel run died on a local network drop; resumable via
+`uv run --with modal modal run verifier/meta_cache.py --phase images` (+`--phase
+repair` first for the 17 stale shards, +`map_features` for the SF landmark
+grid). Verdicts + sample renders: zerosearch/DATA_SOURCES.md +
+data_sources/*.png. Survey said: computed poses / clusters / detections worth
+it; meshes marginal; map_features cheap; depth nonexistent.
+
+## 2026-12-05 21:50 PST — systematic submissions + budget-rebase fix (spunky-plover)
+
+Submissions are now the stated deliverable end-to-end: briefs.py PROMPT_TEMPLATE
+"Your deliverable" section (out/cameras.json >=30% + splat + zs submit; an agent
+with no submission is not finished). Watchdog deadline steers at 50% (build) and
+80% (submit best run) of agent lifetime as nudge events (deadline:true), skipped
+once a candidate_submitted lands (tracked via _refresh_submissions on the 30s
+poll). Exploit no longer waits for verdicts: _evidence_candidates synthesizes
+pickable lineages from submissions + ok experiments + findings; pick_promising
+takes a submissions={submitted,not_submitted} block + the "pick from evidence
+when no verdicts" rule. `run.py steer --target main` queues into _main_steer and
+lands in the next selection prompt as operator notes. Dashboards: "Submitted"
+stat card (app.js v30, TUI overview 6-card row), candidate_rejected in both feeds
+(zs submit already posts it on rejection).
+
+BUG FIX in adopt(): probed driver argv --max-seconds counts from the DRIVER's
+launch, not the agent's spawn — subtracting full-since-spawn elapsed double-
+counted and shrank adopted budgets to the 120s floor on 2nd+ resumes (likely
+killed the 05:32Z adoptees ~2min in; backfill hid it). Now DRIVER_PROBE reads
+the stale driver's etimes before KILL_STALE; remaining = argv - driver age.
+
+NOTE: core.py intentionally left UNCOMMITTED — woolly-gong is merging his
+supervisor.py hook (import supervisor, _last_spend_total, note_record,
+maybe_review in the main loop) into the same working tree.

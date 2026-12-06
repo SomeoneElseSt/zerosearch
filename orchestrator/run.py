@@ -228,10 +228,11 @@ def main() -> int:
     p.add_argument("--resume", default="", metavar="LAUNCH_ID",
                    help="restart on an existing launch: rebuild state from hub+volume, "
                         "adopt live agent sandboxes (flags at defaults are reconstructed)")
-    s = sub.add_parser("steer", help="steer a live agent: run.py steer --target "
-                                   "<agent_id|all|0|1|2|a0|island:1> --message '...'")
+    s = sub.add_parser("steer", help="steer a live agent or the main agent: "
+                                   "run.py steer --target <agent_id|all|0|1|2|a0|island:1|main> --message '...'")
     s.add_argument("--target", required=True,
-                   help="agent_id, 'all', or an island (0/1/2, a0, island:1)")
+                   help="agent_id, 'all', an island (0/1/2, a0, island:1), or 'main' "
+                        "(appends to the main agent's next selection prompt)")
     s.add_argument("--message", required=True)
     s.add_argument("--hub-url", default=os.environ.get("ZS_HUB_URL", ""))
 

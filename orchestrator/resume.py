@@ -38,6 +38,11 @@ KILL_STALE = ("pkill -f 'driv[e]r\\.py' 2>/dev/null; sleep 3; "
 # One exec -> identity config + live driver's argv (true --max-seconds) + session file.
 PROBE_CMD = ("cat /etc/zs.json 2>/dev/null; echo @@@; "
              "pgrep -af 'driv[e]r' 2>/dev/null | head -3; echo @@@; " + SESSIONS_LS)
+# Budget rebase: the stale driver's argv --max-seconds counts from ITS launch,
+# not the agent's spawn — remaining = argv - driver age (etimes).
+DRIVER_PROBE = ("ps -eo etimes=,args= 2>/dev/null | "
+                "grep 'driv[e]r\\.py' | head -1")
+DRIVER_PROBE_RE = re.compile(r"^\s*(\d+)\s+.*?--max-seconds\s+(\d+)")
 
 RESUME_PROMPT = (
     "The orchestrator restarted mid-run. Your session history and all files are "

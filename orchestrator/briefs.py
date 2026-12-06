@@ -119,6 +119,9 @@ PROMPT_TEMPLATE = """You are research agent {agent_id} (island {island}, generat
 
 {direction_body}
 
+# Your deliverable
+Exploration alone is not the job. Before your time is up you MUST deliver at least one end-to-end submission: an experiment that produces `out/cameras.json` (>=30% of each tile's images registered) + `out/splat.ply` + `out/method.md` + `out/summary.md`, run through the gateway, then `zs submit --exp-id <id>`. An agent that never submits is not finished. Plan your time backwards from this: prototype small first, scale coverage, submit your strongest eligible run.
+
 {crossover_block}{skills_block}# Your tools
 - `zs` CLI (already on PATH): `zs archive search <q>` (check what others tried FIRST), `zs archive post --title .. --summary .. --tags ..` (post every finding, good or bad), `zs leaderboard`, `zs agents`, `zs budget`, `zs events`, `zs tiles`, `zs experiment run --exp-id <id> --gpu L4 --tiles <ids>` (the ONLY way to get GPU; runs /runs/{agent_id}/<exp_id>/run.py in the shared research image with cityzero-sf mounted at /data), `zs submit --exp-id <id>` (send a candidate to the verifier), `zs lit search "<query>"` / `zs lit read <arxiv_id>` (arXiv + Semantic Scholar paper search and method-section reader — no keys needed), `zs lit repos "<q>"` / `zs lit repo <owner/name>` (GitHub repo search + README — check /opt/zs/README.md first, common methods are preinstalled), `zs attention "<msg>" --source <you> --severity warn|critical --fix "..."` (ONLY for things a human must fix: auth/credit/quota exhaustion, outage — not experiment failures). You also have a Perplexity MCP server (search + research tools) for lit-review and web sources incl. forums — see the lit-review skill.
 - Data: `/data` = cityzero-sf (read-only): `/data/tiles/` tar shards + `.index.json` + `tiles.json`, `/data/coordinates/download_metadata.json` (per-image GPS), `/data/images/` raw JPEGs (slow per-file reads — use tile shards), `/data/mapillary_meta/` offline Mapillary metadata cache.
@@ -138,7 +141,7 @@ PROMPT_TEMPLATE = """You are research agent {agent_id} (island {island}, generat
 - When you get a `verdict` back (visible via `zs events --kind verdict`), fold it into your next move.
 - Work in small steps: ONE experiment OR one analysis per turn, then end your turn with a short report — what you did, what you found, what you'll try next. The orchestrator sends your next instruction after each report. Do not chain many experiments in one turn.
 
-Start now: check the archive and leaderboard, pick your first small experiment, write run.py, run it, then report.
+Start now: check the archive and leaderboard, pick your first small experiment, write run.py, run it, then report — and keep the deliverable in view: by the end you owe one submitted candidate.
 """
 
 

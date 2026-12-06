@@ -185,6 +185,17 @@ def cmd_experiment(args) -> int:
 
 
 def cmd_submit(args) -> int:
+    code = _submit(args)
+    return code
+
+
+def _reject(exp: str, reason: str) -> int:
+    """A rejected submission is posted as an event so the main agent can see and fix it."""
+    post_event("candidate_rejected", {"exp_id": exp, "reason": reason[:400]})
+    return fail(reason)
+
+
+def _submit(args) -> int:
     exp = args.exp_id
     if not valid_experiment_id(exp):
         return fail(f"Use an experiment id beginning with {AGENT_ID}- followed by a unique name.")
@@ -192,18 +203,18 @@ def cmd_submit(args) -> int:
         "kind": "experiment_finished", "agent_id": AGENT_ID, "limit": "0",
     })
     if status != 200:
-        return fail("Could not check the completed experiment with the hub.")
+        return _reject(exp, "Could not check the completed experiment with the hub.")
     result = next((e["payload"] for e in reversed(body.get("events", []))
                    if (e.get("payload") or {}).get("exp_id") == exp), {})
     if result.get("status") != "ok" or not result.get("tiles"):
-        return fail("Run this exact experiment through the gateway successfully before submitting.")
+        return _reject(exp, "Run this exact experiment through the gateway successfully before submitting.")
     path = RUNS_DIR / AGENT_ID / exp / "out" / "cameras.json"
     try:
         cameras = json.loads(path.read_text())
     except (OSError, ValueError):
-        return fail(f"Missing or invalid registered camera JSON at {path}.")
+        return _reject(exp, f"Missing or invalid registered camera JSON at {path}.")
     if not isinstance(cameras, dict):
-        return fail("out/cameras.json must map registered image names to camera objects.")
+        return _reject(exp, "out/cameras.json must map registered image names to camera objects.")
     registered = {Path(name).name for name, camera in cameras.items()
                   if isinstance(camera, dict) and {"qvec", "tvec", "fx", "fy", "cx", "cy", "w", "h"} <= camera.keys()}
     fractions = []
@@ -211,14 +222,14 @@ def cmd_submit(args) -> int:
         try:
             index = json.loads((Path(DATA_DIR) / "tiles" / f"{tile}.index.json").read_text())
         except (OSError, ValueError):
-            return fail(f"Could not read the image index for {tile}.")
+            return _reject(exp, f"Could not read the image index for {tile}.")
         if not isinstance(index, dict) or not index:
-            return fail(f"Invalid or empty image index for {tile}.")
+            return _reject(exp, f"Invalid or empty image index for {tile}.")
         total = len(index)
         count = len(registered & {Path(name).name for name in index})
         minimum = (MIN_REGISTERED_PERCENT * total + 99) // 100
         if count < minimum:
-            return fail(f"{tile}: registered {count}/{total} images ({count / total:.1%}). "
+            return _reject(exp, f"{tile}: registered {count}/{total} images ({count / total:.1%}). "
                         f"Submission requires at least {MIN_REGISTERED_PERCENT}% ({minimum} images).")
         fractions.append(count / total)
     return post_event("candidate_submitted", {"exp_id": exp, "registered_fraction": min(fractions)})
