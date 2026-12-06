@@ -556,3 +556,15 @@ Full persistence map:
   tiles, call_ids, per-tile/merge/render results, total spend.
 - core.py: each agent's generated Pi config (settings/models/mcp.json) also
   written to /runs/<agent>/session/config/ — was sandbox-only before.
+
+## 2025-12-05 20:05 PST — full commit to GitHub + final logging round (spunky-plover)
+
+- Everything committed+pushed: ba71e3b on main (SomeoneElseSt/zerosearch), 125
+  files. .env/.venv/__pycache__/node_modules gitignored; no secrets staged.
+- Container stdout+stderr now teed to volumes: /hub/stdout.log,
+  /runs/<launch>/container_stdout.log, /runs/gateway_api_stdout.log,
+  /private/verify_logs/<agent>-<exp>.stdout.log, and per-experiment
+  /runs/<agent>/<exp>/gateway_fn_stdout.log.
+- Sandbox internal FS tarred at retire -> /runs/<agent>/session/sandbox_fs.tar.gz
+  (excl. caches/site-packages); sandbox auto-commits its /runs mount on terminate.
+- gateway api() now mounts /runs rw + request access log into gateway_log.jsonl.
