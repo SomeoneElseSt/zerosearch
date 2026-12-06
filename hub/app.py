@@ -609,6 +609,50 @@ def api():
             raise HTTPException(404, "experiment dir not found")
         return d
 
+    # /runs/shared is a real directory, so these routes are declared before the
+    # per-experiment ones: /runs/shared/<agent>/<exp> must not be read as an agent.
+    @api.get("/runs/shared")
+    def list_shared_files():
+        import pathlib
+
+        root = _shared_root()
+        if not root.is_dir():
+            return {"files": []}
+        return {"files": sorted(
+            p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())}
+
+    @api.get("/runs/shared/{name:path}")
+    def get_shared_file(name: str):
+        import pathlib
+
+        from fastapi.responses import FileResponse
+
+        root = _shared_root()
+        target = (root / name).resolve()
+        # Path traversal guard: the resolved path must stay inside /runs/shared
+        # (this also rejects absolute names, .. and symlinks pointing outside).
+        if not name or target == root or not target.is_relative_to(root):
+            raise HTTPException(400, "bad shared path")
+        if not target.is_file():
+            # Files dropped on the volume after a sandbox started are invisible to
+            # that sandbox; the hub reloads so `zs shared` can still fetch them.
+            try:
+                runs_volume.reload()
+            except Exception:
+                pass
+        if not target.is_file():
+            raise HTTPException(404, "shared file not found")
+        return FileResponse(str(target))
+
+    def _shared_root():
+        import pathlib
+
+        try:
+            runs_volume.reload()
+        except Exception:
+            pass
+        return (pathlib.Path("/runs") / "shared").resolve()
+
     @api.get("/runs/{agent_id}/{exp_id}/files")
     def list_run_files(agent_id: str, exp_id: str, subdir: str = ""):
         import pathlib

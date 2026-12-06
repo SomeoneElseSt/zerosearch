@@ -29,6 +29,8 @@ Exit code: `0` done, `1` Pi or model error, `2` deadline. Event log lands in `ou
 - `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.8.0`
 - `PI_OFFLINE=1`, workdir `/workspace`
 - `agent/` copied to `/root/.pi/agent` (the `background-jobs` and `footer-host` extensions)
+- `worker/` copied to `/opt/pi/worker` (`SETUP.md`, `CONTRACT.md`, `worker_tools.py`, `test_worker_tools.py`)
+- CPU research deps baked in (`WORKER_PIP_PACKAGES`: numpy, scipy, pillow, matplotlib), so no worker installs anything
 - `rpc_agent.py` copied to `/opt/pi/rpc_agent.py`
 
 `models.json` and `settings.json` are written at launch (`pi_config_files`). The API key is
@@ -53,4 +55,4 @@ python3 /opt/pi/rpc_agent.py --prompt "..." --max-seconds 1500
   A deadline or crash also kills still-running background jobs.
 - A new proxy token can reach no environment until `modal workspace proxy-tokens allow <id> main`.
 - Piping a slow RPC command into `pi --mode rpc` and closing stdin at once drops the reply.
-- The image has no research tooling beyond the above (no uv, numpy, etc.); add it in `build_image()`.
+- The image has no GPU research tooling (torch, colmap, gsplat): experiments run in the GPU image through `zs experiment run`. CPU deps for analysis live in `/opt/pi/worker` (see `SETUP.md`).

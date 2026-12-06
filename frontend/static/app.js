@@ -99,11 +99,11 @@ function derive(events, extra, mode) {
         if (p.pass) { a.passes++; S.passes++; S.passSeries.push(e.t); }
         if (p.beats_champion) a.wins++;
         if (p.rating != null) a.best = Math.max(a.best ?? -1e9, p.rating);
-        S.findings.push({ type: p.pass ? "pass" : "fail", agent: id, t: e.t, title: p.pass ? "Passed the verifier" : "Rejected by the verifier", text: (p.exp_id || "") + (p.reason ? " · " + p.reason : ""), beats: p.beats_champion });
+        S.findings.push({ type: p.pass ? "pass" : "fail", agent: id, t: e.t, title: p.pass ? "Verified by the orchestrator" : "Rejected by the orchestrator", text: (p.exp_id || "") + (p.reason ? " · " + p.reason : ""), beats: p.beats_champion });
         break;
       case "promoted":
         S.champion = id; S.promotions.push({ t: e.t, agent: id, caption: p.caption || `${id} takes the lead`, level: p.level });
-        S.findings.push({ type: "promoted", agent: id, t: e.t, title: p.caption || "New best result", text: `${p.exp_id || ""}${p.level ? " · level: " + p.level : ""}` });
+        S.findings.push({ type: "promoted", agent: id, t: e.t, title: p.caption || "Orchestrator's pick", text: `${p.exp_id || ""}${p.level ? " · level: " + p.level : ""}` });
         S.main.push(e); break;
       case "finding": if (p.kind === "goal_check") break; a.findings.push({ t: e.t, text: p.text }); S.findings.push({ type: "finding", agent: id, t: e.t, title: p.title || "Finding", text: p.text || "" }); break;
       case "agent_killed": a.status = "killed"; S.main.push(e); break;
@@ -276,8 +276,6 @@ let selectedSession = "__main";
 let findingFilter = "all";
 const seenNodes = new Set();
 
-const chartObserver = new ResizeObserver(([entry]) => drawChart(entry.target));
-
 function updateData() {
   S = derive(store.events, store.extra, store.mode);
   render();
@@ -443,7 +441,9 @@ function pageOverview() {
   const lev = latest ? S.events.filter((e) => eventLaunch(e, launches) === latest.id) : S.events;
   const lags = latest ? [...S.agents.values()].filter((a) => a.id.startsWith(latest.id + "-") && a.id !== latest.mainId) : [...S.agents.values()];
   const running = lags.filter((a) => a.status === "running").length;
-  const gpuSub = Object.entries(S.byGpu).map(([g, n]) => `${gpuChip(g)} <span>${n}</span>`).join(" ") || "no runs yet";
+  const launchGpu = {};
+  for (const a of lags) for (const [g, n] of Object.entries(a.gpus)) launchGpu[g] = (launchGpu[g] || 0) + n;
+  const gpuSub = Object.entries(launchGpu).map(([g, n]) => `${gpuChip(g)} <span>${n}</span>`).join(" ") || "no runs yet";
   const isReport = (e) => ["report", "finding"].includes(e.kind) && !(e.kind === "finding" && e.payload?.kind === "goal_check");
   const reportsN = lev.filter(isReport).length;
   const expN = lags.reduce((n, a) => n + a.experiments.length, 0);
@@ -490,66 +490,14 @@ function pageOverview() {
   </div>`;
 }
 
-function drawChart(frame) {
-  const width = frame.clientWidth;
-  if (!width) return;
-  const height = Number.parseInt(getComputedStyle(frame).getPropertyValue("--chart-height"), 10);
-  const size = `${width}:${height}`;
-  if (frame.dataset.size === size) return;
-  frame.dataset.size = size;
-  frame.querySelector(".chart-plot").innerHTML = S.events.length
-    ? chartSVG(width, height)
-    : '<div class="empty">No data yet</div>';
-}
-
-function chartSVG(width, height) {
-  const left = 34, right = width - 16, top = 15, bottom = height - 27;
-  const start = Date.parse(S.events[0].t);
-  const end = Math.max(S.now.getTime(), Date.parse(S.events.at(-1).t), start + 60000);
-  const points = S.passSeries.map((t, index) => [Date.parse(t), index + 1]);
-  const maximum = Math.max(4, Math.ceil(points.length / 2) * 2);
-  const x = (t) => left + ((t - start) / (end - start)) * (right - left);
-  const y = (count) => bottom - (count / maximum) * (bottom - top);
-  let line = `M${left},${bottom}`;
-  let previous = 0;
-  for (const [time, count] of points) {
-    line += `H${x(time)}V${y(count)}`;
-    previous = count;
-  }
-  line += `H${right}`;
-  const area = `${line}V${bottom}Z`;
-  const grid = [0, maximum / 2, maximum].map((value) => {
-    const row = y(value);
-    return `<line class="chart-grid" x1="${left}" x2="${right}" y1="${row}" y2="${row}"/><text x="${left - 8}" y="${row + 4}" text-anchor="end">${value}</text>`;
-  }).join("");
-  const tickCount = width < 400 ? 3 : 5;
-  const ticks = Array.from({ length: tickCount }, (_, index) => {
-    const time = start + index / (tickCount - 1) * (end - start);
-    const anchor = index === 0 ? "start" : index === tickCount - 1 ? "end" : "middle";
-    return `<text x="${x(time)}" y="${height - 6}" text-anchor="${anchor}">${fmtTime(time)}</text>`;
-  }).join("");
-  const promotions = S.promotions.map((promotion, index) => {
-    const time = Date.parse(promotion.t);
-    const px = x(time);
-    const py = y(points.filter(([passTime]) => passTime <= time).length);
-    const labelY = 31 + (index % 3) * 17;
-    const placeLeft = px > width / 2;
-    const labelX = px + (placeLeft ? -8 : 8);
-    const labelWidth = placeLeft ? labelX - left : right - labelX;
-    const caption = esc(promotion.caption);
-    return `<g><title>${caption}</title><line class="chart-promo-line" x1="${px}" x2="${px}" y1="${labelY}" y2="${py}"/><circle class="chart-promo-dot" cx="${px}" cy="${py}" r="4.5"/><foreignObject x="${placeLeft ? left : labelX}" y="${labelY - 14}" width="${labelWidth}" height="17"><div class="chart-promo-label ${placeLeft ? "align-end" : ""}">${caption}</div></foreignObject></g>`;
-  }).join("");
-  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Cumulative verifier passes over time">${grid}<path class="chart-area" d="${area}"/><path class="chart-line" d="${line}"/>${promotions}${ticks}</svg>`;
-}
-
 const KIND_TEXT = {
   agent_spawned: (e) => [`Spawned ${e.agent_id}`, `${(e.payload?.mode || "seed")}${e.payload?.parents?.length ? " of " + e.payload.parents.join(" × ") : ""} · skills: ${(e.payload?.skills || []).join(", ")}${e.payload?.reason ? " · " + e.payload.reason : ""}`],
   idea: (e) => [`Idea: ${e.payload?.title || ""}`, e.payload?.text],
   experiment_started: (e) => [`Experiment ${e.payload?.exp_id || ""} started`, `${e.gpu_type || "CPU"} · ${(e.payload?.tiles || []).length} tile(s)`],
   experiment_finished: (e) => [`Experiment ${e.payload?.exp_id || ""} ${e.payload?.status || "finished"}`, `${e.gpu_type || "CPU"} · ${fmtMoney(e.cost_usd)}${e.payload?.note ? " · " + e.payload.note : ""}`],
   candidate_submitted: (e) => [`Submitted ${e.payload?.exp_id || ""} for judging`, ""],
-  verdict: (e) => [e.payload?.pass ? "Verifier: pass" : "Verifier: fail", `${e.payload?.exp_id || ""}${e.payload?.beats_champion ? " · beats the current best" : ""}${e.payload?.reason ? " · " + e.payload.reason : ""}`],
-  promoted: (e) => [`New best: ${e.agent_id}`, e.payload?.caption || ""],
+  verdict: (e) => [`Orchestrator ${e.payload?.pass ? "verified" : "rejected"} ${e.payload?.exp_id || ""}`, e.payload?.reason || ""],
+  promoted: (e) => [`Orchestrator's pick: ${e.agent_id}`, e.payload?.caption || ""],
   finding: (e) => ["Finding", e.payload?.text],
   skill_injected: (e) => { const sks = e.payload?.skills || (e.payload?.skill ? [e.payload.skill] : []); return [`Injected skill${sks.length > 1 ? "s" : ""} ${sks.map((k) => `“${k}”`).join(", ")} into ${e.agent_id}`, e.payload?.reason]; },
   nudge: (e) => [e.payload?.by === "main_agent" ? `Main agent steered ${e.agent_id || ""}` : `Nudged ${e.agent_id || ""}`, e.payload?.operator ? `operator: ${e.payload?.message || ""}` : (e.payload?.by === "main_agent" ? `${e.payload?.message || ""}${e.payload?.reason ? " · why: " + e.payload.reason : ""}` : e.payload?.reason)],
@@ -590,7 +538,7 @@ function feed(evs) {
     const key = [e.t, e.agent_id, e.kind, e.payload?.exp_id].join("|");
     return `<div class="feed-item" data-activity-key="${esc(key)}"><span class="who ${main ? "main" : ""}">${esc(main ? "main agent" : e.agent_id)}</span><div><div class="what">${esc(what)}</div>${detail ? `<div class="detail">${esc(detail)}</div>` : ""}</div><span class="when" data-relative="${esc(e.t)}">${ago(e.t, S.now)}</span></div>`; }).join("");
 }
-const FINDING_BADGE = { promoted: ["b-champion", "new best"], pass: ["b-pass", "pass"], finding: ["b-violet", "finding"], fail: ["b-fail", "fail"] };
+const FINDING_BADGE = { promoted: ["b-champion", "pick"], pass: ["b-pass", "verified"], finding: ["b-violet", "finding"], fail: ["b-fail", "rejected"] };
 function findingRows(rows) {
   if (!rows.length) return `<div class="empty">no findings yet</div>`;
   return rows.map((f) => { const [cls, lbl] = FINDING_BADGE[f.type];
@@ -598,7 +546,7 @@ function findingRows(rows) {
 }
 
 function statusBadge(a) {
-  if (a.id === S.champion) return `<span class="badge b-champion"><span class="dot"></span>best</span>`;
+  if (a.id === S.champion) return `<span class="badge b-champion"><span class="dot"></span>pick</span>`;
   return `<span class="badge b-${a.status}"><span class="dot"></span>${a.status}</span>`;
 }
 // ---------- launches (director mode) ----------
@@ -662,8 +610,8 @@ function storyLine(e, ctx) {
       return it("findings", "violet", `${e.agent_id} reported a finding: ${firstLine(p.title || p.text, 110)}`, p.text || p.summary || "");
     case "candidate_submitted": return it("up", "blue", `${e.agent_id} submitted ${p.exp_id || "a result"} for judging`);
     case "candidate_rejected": return it("x", "amber", `Submission rejected: ${p.exp_id || ""}${p.reason ? " — " + p.reason : ""}`);
-    case "verdict": return it("check", p.pass ? "green" : "red", `Verifier: ${p.pass ? "pass" : "fail"} for ${p.exp_id || ""}${p.beats_champion ? " · beats the current best" : ""}`, p.reason || "");
-    case "promoted": return it("trophy", "amber", `New best: ${e.agent_id} — ${p.caption || "takes the lead"}`);
+    case "verdict": return it("check", p.pass ? "green" : "red", `Orchestrator ${p.pass ? "verified" : "rejected"} ${p.exp_id || ""}`, p.reason || "");
+    case "promoted": return it("trophy", "amber", `Orchestrator promoted ${e.agent_id} — ${p.caption || "its new pick"}`);
     case "agent_finished": return it("check", "green", `${e.agent_id} finished${p.reason ? ": " + p.reason : ""}`);
     case "agent_killed": return it("x", "red", `${e.agent_id} killed${p.reason ? " — " + p.reason : ""}`);
     case "operator_steer": return it("alert", "violet", `Operator steered ${p.target || p.agent_id || "?"}: ${firstLine(p.message, 110)}`, p.message || "");
@@ -804,7 +752,7 @@ function agentActivity(a) {
     switch (e.kind) {
       case "report": case "finding": return { t: e.t, s: `reported: ${firstLine(p.text || p.title, 60)}` };
       case "candidate_submitted": return { t: e.t, s: `submitted ${shortExp(p.exp_id)} for judging` };
-      case "verdict": return { t: e.t, s: `verdict ${p.pass ? "pass" : "fail"} on ${shortExp(p.exp_id)}` };
+      case "verdict": return { t: e.t, s: `${p.pass ? "verified" : "rejected"} ${shortExp(p.exp_id)}` };
       case "experiment_started": return { t: e.t, s: `running ${shortExp(p.exp_id)} (${gpuKey(e.gpu_type)})` };
       case "experiment_finished": continue;
       case "main_steer": case "nudge": if (p.by === "main_agent") return { t: e.t, s: `steered: ${firstLine(p.message, 50)}` }; continue;
@@ -910,12 +858,12 @@ function pageFindings() {
   const types = ["all", "promoted", "pass", "finding", "fail"];
   const counts = Object.fromEntries(types.map((t) => [t, t === "all" ? S.findings.length : S.findings.filter((f) => f.type === t).length]));
   const rows = S.findings.filter((f) => findingFilter === "all" || f.type === findingFilter);
-  const label = { all: "All", promoted: "New bests", pass: "Passes", finding: "Findings", fail: "Rejected" };
-  return `<div class="page-head"><div><h1>Findings & efforts</h1><p>What the population has learned, and every verdict</p></div></div>
+  const label = { all: "All", promoted: "Picks", pass: "Verified", finding: "Findings", fail: "Rejected" };
+  return `<div class="page-head"><div><h1>Findings & efforts</h1><p>What the population has learned, and every orchestrator verdict</p></div></div>
   <div class="grid-stats">
-    ${statCard("crown", "New bests", counts.promoted, "times the lead changed")}
-    ${statCard("check", "Passed", counts.pass, "verifier passes")}
-    ${statCard("x", "Rejected", counts.fail, "verifier fails")}
+    ${statCard("crown", "Picks", counts.promoted, "times the lead changed")}
+    ${statCard("check", "Verified", counts.pass, "orchestrator verdicts")}
+    ${statCard("x", "Rejected", counts.fail, "orchestrator verdicts")}
     ${statCard("bulb", "Findings", counts.finding, "reported by agents")}
     ${statCard("flask", "Experiments", S.experiments, fmtMoney(S.spent) + " spent")}
   </div>
@@ -935,8 +883,8 @@ function pageLineageShell() {
   return `<div class="page-head"><div><h1>Lineage</h1><p>Every research agent, what it is testing, the GPUs it used, and who it descends from</p></div><span class="pill">${icon("graph")} drag or swipe to pan · pinch or wheel to zoom</span></div>
   <div class="graph-shell" id="gshell">
     <div class="legend">
-      <div class="row"><span><span class="badge b-running"><span class="dot"></span>running</span></span><span><span class="badge b-champion"><span class="dot"></span>best</span></span><span><span class="badge b-finished"><span class="dot"></span>finished</span></span><span><span class="badge b-killed"><span class="dot"></span>killed</span></span></div>
-      <div class="row"><span><i class="ln" style="border-color:var(--edge-child)"></i>child</span><span><i class="ln" style="border-color:var(--edge-crossover);border-top-style:dashed"></i>crossover</span><span><i class="ln" style="border-color:var(--edge-best)"></i>path to best</span><span>${gpuChip("L4")}${gpuChip("L40S")}${gpuChip("A100")}${gpuChip("H100")}</span></div>
+      <div class="row"><span><span class="badge b-running"><span class="dot"></span>running</span></span><span><span class="badge b-champion"><span class="dot"></span>pick</span></span><span><span class="badge b-finished"><span class="dot"></span>finished</span></span><span><span class="badge b-killed"><span class="dot"></span>killed</span></span></div>
+      <div class="row"><span><i class="ln" style="border-color:var(--edge-child)"></i>child</span><span><i class="ln" style="border-color:var(--edge-crossover);border-top-style:dashed"></i>crossover</span><span><i class="ln" style="border-color:var(--edge-best)"></i>path to pick</span><span>${gpuChip("L4")}${gpuChip("L40S")}${gpuChip("A100")}${gpuChip("H100")}</span></div>
     </div>
     <div class="zoom">
       <button type="button" data-z="1.2" aria-label="Zoom in">+</button>
@@ -1108,14 +1056,14 @@ function mountLineageViewport(canvas) {
 function openDrawer(id) {
   const a = S.agents.get(id); if (!a) return;
   const d = document.getElementById("drawer");
-  const verdicts = a.verdicts.slice().reverse().map((v) => `<div class="feed-item" style="grid-template-columns:80px 1fr auto"><span class="badge ${v.pass ? "b-pass" : "b-fail"}"><span class="dot"></span>${v.pass ? "pass" : "fail"}</span><div class="small">${esc(v.exp_id || "")}${v.beats_champion ? " · beat the best" : ""}</div><span class="when">${fmtTime(v.t)}</span></div>`).join("") || `<div class="faint">no verdicts yet</div>`;
+  const verdicts = a.verdicts.slice().reverse().map((v) => `<div class="feed-item" style="grid-template-columns:80px 1fr auto"><span class="badge ${v.pass ? "b-pass" : "b-fail"}"><span class="dot"></span>${v.pass ? "verified" : "rejected"}</span><div class="small">${esc(v.exp_id || "")}${v.beats_champion ? " · became the pick" : ""}</div><span class="when">${fmtTime(v.t)}</span></div>`).join("") || `<div class="faint">no verdicts yet</div>`;
   const exps = a.experiments.slice().reverse().map((x) => `<div class="feed-item" style="grid-template-columns:90px 1fr auto">${gpuChip(x.gpu)}<div class="small">${esc(x.exp || "")} · ${esc(x.status || "")}</div><span class="when">${fmtMoney(x.cost)}</span></div>`).join("") || `<div class="faint">no experiments yet</div>`;
   d.innerHTML = `<div class="dh"><div class="node-ico ${a.id === S.champion ? "champion" : esc(a.status)}">${icon(a.id === S.champion ? "crown" : "agent")}</div><div class="drawer-agent"><div style="font-weight:600">${esc(a.id)} ${statusBadge(a)}</div><div class="muted small">${esc(a.mode)}${a.parents.length ? " of " + esc(a.parents.join(" × ")) : ""} · island ${a.island}${a.provider ? " · " + esc(a.provider) : ""}</div></div><button onclick="document.getElementById('drawer').classList.remove('open')">close</button></div>
     <div class="sec"><h4>Core idea</h4><div style="font-weight:600">${esc(a.idea?.title || "—")}</div><div class="muted" style="margin-top:4px">${esc(a.idea?.text || "")}</div></div>
     <div class="sec"><h4>Skills (mutations)</h4><div class="node-chips">${a.skills.map((s) => `<span class="chip">${icon("spark")}${esc(s)}</span>`).join("") || "—"}</div></div>
-    <div class="sec"><h4>Scoreboard</h4><div class="stat-sub" style="font-size:13px"><span>${a.passes} passes</span><span>${a.wins} matchups won</span><span>${a.experiments.length} experiments</span><span>${fmtMoney(a.spent)} of $30</span></div></div>
+    <div class="sec"><h4>Scoreboard</h4><div class="stat-sub" style="font-size:13px"><span>${a.passes} verified</span><span>${a.wins} times picked</span><span>${a.experiments.length} experiments</span><span>${fmtMoney(a.spent)} of $30</span></div></div>
     ${a.findings.length ? `<div class="sec"><h4>Findings</h4>${a.findings.map((f) => `<div style="margin-bottom:6px">• ${esc(f.text)}</div>`).join("")}</div>` : ""}
-    ${a.thumbs?.length ? `<div class="sec"><h4>Verifier renders</h4><div class="thumbs">${a.thumbs.map((t) => `<img src="${esc(t)}" alt="">`).join("")}</div></div>` : ""}
+    ${a.thumbs?.length ? `<div class="sec"><h4>Renders</h4><div class="thumbs">${a.thumbs.map((t) => `<img src="${esc(t)}" alt="">`).join("")}</div></div>` : ""}
     ${a.method ? `<div class="sec"><h4>method.md</h4><pre>${esc(a.method)}</pre></div>` : ""}
     <div class="sec"><h4>Verdicts</h4>${verdicts}</div>
     <div class="sec"><h4>Experiments</h4>${exps}</div>`;
@@ -1139,68 +1087,17 @@ function bind() {
   }
   const sysT = document.getElementById("sys-toggle");
   if (sysT) sysT.onchange = () => { showSys = sysT.checked; render(); };
-  if (selectedSession === "__main" && mainCtx.launch) void refreshMainStory(mainCtx.launch, mainCtx.mainId);
-  else if (selectedSession && selectedSession !== "__main") void refreshTranscript(selectedSession);
+  const page = route[0] || "overview";
+  if (page === "main") {
+    const id = selectedSession === "__main" ? mainCtx.mainId : selectedSession;
+    if (id) void refreshLiveTx(id);
+  } else if (page === "overview") {
+    const latest = launchList().at(-1);
+    if (latest?.mainId) void refreshLiveTx(latest.mainId);
+    if (latest) void refreshNotes(latest);
+  }
 }
 
-// ---------- live transcript (session/rpc.jsonl via hub run-file endpoint) ----------
-const tailState = { key: "", at: 0 };
-
-function rpcLine(r) {
-  const cut = (s, n) => { s = String(s ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "…" : s; };
-  if (r.dir === "cmd") {
-    const msg = r.message ? `: ${cut(r.message, 160)}` : "";
-    return `<div class="tl cmd"><span class="tg">orchestrator →</span>${esc(r.cmd || "")}${esc(msg)}</div>`;
-  }
-  if (r.driver) {
-    const label = { ready: `session ready ${r.session_id || ""}`, error: `driver error: ${cut(r.message)}`,
-      provider_switch: `provider ${r.from || "?"} → ${r.to || "?"}`, pong: null, heartbeat: null }[r.driver];
-    return label ? `<div class="tl sys">${esc(label)}</div>` : null;
-  }
-  const t = r.type;
-  if (t === "message_end" && r.message) {
-    const text = (r.message.content || []).map((b) => b.text || "").join("");
-    if (!text.trim()) return null;
-    return `<div class="tl ${r.message.role === "assistant" ? "asst" : "usr"}"><span class="tg">${esc(r.message.role || "?")}</span>${esc(cut(text, 380))}</div>`;
-  }
-  if (t === "tool_call") {
-    const args = r.input ?? r.args ?? r.arguments ?? r.tool_input ?? "";
-    return `<div class="tl tool"><span class="tg">tool call</span>${esc(r.name || r.tool || r.tool_name || "?")} ${esc(cut(typeof args === "string" ? args : JSON.stringify(args), 180))}</div>`;
-  }
-  if (t === "tool_result") {
-    const s = typeof (r.result ?? r.output) === "string" ? (r.result ?? r.output) : JSON.stringify(r.result ?? r.output ?? "");
-    return `<div class="tl res"><span class="tg">result</span>${esc(cut(s, 220))}</div>`;
-  }
-  if (t === "agent_start") return `<div class="tl turn">── turn started ──</div>`;
-  if (t === "agent_settled") return `<div class="tl turn">── turn settled ──</div>`;
-  if (t === "response" && r.success === false) return `<div class="tl sys">${esc(cut(r.error || "command failed"))}</div>`;
-  return null;
-}
-
-async function refreshTranscript(agentId) {
-  if (tailState.key === agentId && Date.now() - tailState.at < 6000) return;
-  tailState.key = agentId;
-  tailState.at = Date.now();
-  let html = null;
-  try {
-    const res = await fetch(`/api/runs/${encodeURIComponent(agentId)}/session/file?path=rpc.jsonl`, { cache: "no-store", signal: AbortSignal.timeout(8000) });
-    if (res.ok) {
-      const text = await res.text();
-      const items = [];
-      for (const line of text.trim().split("\n").slice(-400)) {
-        let r;
-        try { r = JSON.parse(line); } catch { continue; }
-        const item = rpcLine(r);
-        if (item) items.push(item);
-      }
-      html = items.slice(-40).join("");
-    }
-  } catch {}
-  const el = document.getElementById("rpc-tail");
-  if (!el || tailState.key !== agentId) return;
-  el.innerHTML = html || `<div class="faint">no transcript yet</div>`;
-  el.scrollTop = el.scrollHeight;
-}
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.getElementById("drawer").classList.remove("open"); });
 
 const themePreference = window.matchMedia("(prefers-color-scheme: dark)");
