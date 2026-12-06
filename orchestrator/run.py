@@ -167,6 +167,40 @@ def stop() -> int:
     return sh(["modal", "app", "stop", APP_NAME])
 
 
+def steer(args) -> int:
+    """Post an operator_steer event; the running orchestrator forwards it as a
+    steer to the target agent(s) on its next poll (~30s)."""
+    import urllib.request
+    from pathlib import Path
+    hub_url = args.hub_url or os.environ.get("ZS_HUB_URL", "")
+    token = os.environ.get("ZEROSEARCH_TOKEN") or ""
+    if not token:
+        try:
+            token = Path("~/.config/zerosearch/hub_token").expanduser().read_text().strip()
+        except OSError:
+            pass
+    if not hub_url or not token:
+        print("steer needs --hub-url (or ZS_HUB_URL) and a token "
+              "(ZEROSEARCH_TOKEN or ~/.config/zerosearch/hub_token)", file=sys.stderr)
+        return 1
+    body = {
+        "t": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "agent_id": "operator", "kind": "operator_steer",
+        "payload": {"target": args.target, "message": args.message},
+    }
+    req = urllib.request.Request(
+        hub_url.rstrip("/") + "/events", data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json",
+                 "X-Zerosearch-Token": token}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            print(f"steer posted (target={args.target}): {resp.status}")
+            return 0
+    except Exception as error:
+        print(f"steer post failed: {error}", file=sys.stderr)
+        return 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -194,6 +228,12 @@ def main() -> int:
     p.add_argument("--resume", default="", metavar="LAUNCH_ID",
                    help="restart on an existing launch: rebuild state from hub+volume, "
                         "adopt live agent sandboxes (flags at defaults are reconstructed)")
+    s = sub.add_parser("steer", help="steer a live agent: run.py steer --target "
+                                   "<agent_id|all|0|1|2|a0|island:1> --message '...'")
+    s.add_argument("--target", required=True,
+                   help="agent_id, 'all', or an island (0/1/2, a0, island:1)")
+    s.add_argument("--message", required=True)
+    s.add_argument("--hub-url", default=os.environ.get("ZS_HUB_URL", ""))
 
     args = parser.parse_args()
     if args.cmd == "ensure-infra":
@@ -204,6 +244,8 @@ def main() -> int:
         return stop()
     if args.cmd == "start":
         return start(args)
+    if args.cmd == "steer":
+        return steer(args)
     return 1
 
 

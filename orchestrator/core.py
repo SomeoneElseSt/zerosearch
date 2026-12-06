@@ -325,6 +325,8 @@ class Orchestrator:
         self._island_cycle = 0
         self._resume_live: list[dict] = []
         self._resume_terminal: list[dict] = []
+        self._steer_seen: set = set()
+        self._steer_init = False
 
         self.hub = Hub(self.hub_url, __import__("os").environ.get("ZEROSEARCH_TOKEN", ""))
         self.rng = random.Random(config.get("seed", time.time()))
@@ -827,6 +829,46 @@ class Orchestrator:
                         "Watchdog: no output for a while. Report status in one line, then "
                         "continue. If a command is hung, stop it and move on."})
 
+    ISLAND_TARGET_RE = re.compile(r"^(?:island:?|a)?(\d+)$")
+
+    def _steer_targets(self, target: str) -> list:
+        running = [a for a in self.agents.values() if a.state == "running"]
+        if target == "all":
+            return running
+        m = self.ISLAND_TARGET_RE.match(target.strip().lower())
+        if m:
+            return [a for a in running if a.island == int(m.group(1))]
+        return [a for a in running if a.id == target]
+
+    def _poll_operator_steer(self) -> None:
+        """Forward operator_steer hub events to agents as steer commands."""
+        try:
+            events = self.hub.events(kind="operator_steer", limit=0)
+        except Exception:
+            return
+        keys = [(e.get("t"), json.dumps(e.get("payload"), sort_keys=True))
+                for e in events]
+        if not self._steer_init:
+            self._steer_init = True
+            self._steer_seen.update(keys)
+            return
+        for e, key in zip(events, keys):
+            if key in self._steer_seen:
+                continue
+            self._steer_seen.add(key)
+            p = e.get("payload") or {}
+            message = str(p.get("message") or "").strip()
+            if not message:
+                continue
+            target = str(p.get("target") or p.get("agent_id") or "")
+            targets = self._steer_targets(target)
+            self.log(f"operator_steer target={target or '?'}: "
+                     f"{len(targets)} agent(s) — {message[:120]}")
+            for agent in targets:
+                agent.send({"cmd": "steer", "message": f"[Operator] {message}"})
+                self.hub.event("nudge", agent_id=agent.id,
+                               payload={"operator": True, "message": message[:300]})
+
     def _kill_agent(self, agent: Agent, reason: str) -> None:
         self.log(f"[{agent.id}] killing: {reason}")
         agent.kill(reason)
@@ -1049,6 +1091,7 @@ class Orchestrator:
                     self.log("killswitch ON — shutting down population")
                     stopped = True
                     break
+                self._poll_operator_steer()
             self._dispatch_verification()
             # Backfill empty slots
             active = [a for a in self.agents.values() if a.state == "running"]

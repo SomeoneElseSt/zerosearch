@@ -530,7 +530,8 @@ const KIND_TEXT = {
   promoted: (e) => [`New best: ${e.agent_id}`, e.payload?.caption || ""],
   finding: (e) => ["Finding", e.payload?.text],
   skill_injected: (e) => { const sks = e.payload?.skills || (e.payload?.skill ? [e.payload.skill] : []); return [`Injected skill${sks.length > 1 ? "s" : ""} ${sks.map((k) => `“${k}”`).join(", ")} into ${e.agent_id}`, e.payload?.reason]; },
-  nudge: (e) => [`Nudged ${e.agent_id || ""}`, e.payload?.reason],
+  nudge: (e) => [`Nudged ${e.agent_id || ""}`, e.payload?.operator ? `operator: ${e.payload?.message || ""}` : e.payload?.reason],
+  operator_steer: (e) => { const p = e.payload || {}; return [`Operator steer → ${p.target || p.agent_id || "?"}`, p.message || ""]; },
   agent_killed: (e) => [`Killed ${e.agent_id}`, e.payload?.reason],
   agent_finished: (e) => [`${e.agent_id} finished`, e.payload?.reason],
   gpu_decision: (e) => [`GPU ${e.payload?.granted || e.gpu_type} granted to ${e.agent_id}`, `asked ${e.payload?.requested || "?"} · ${e.payload?.reason || ""}`],
@@ -595,7 +596,7 @@ function pageMain() {
   return `<div class="page-head"><div><h1>Main agent</h1><p>The orchestrator steering the population, and every research agent's session</p></div></div>
     <div class="sessions"><div class="card session-list">${list}</div><div class="card session-view"><div class="sv-head">${head}</div><div class="sv-body">${body}</div></div></div>`;
 }
-const MSG_STYLE = { agent_spawned: ["branch", "var(--violet)", "var(--violet-bg)"], skill_injected: ["spark", "var(--amber)", "var(--amber-bg)"], skill_created: ["spark", "var(--violet)", "var(--violet-bg)"], promoted: ["crown", "var(--amber)", "var(--amber-bg)"], agent_killed: ["x", "var(--red)", "var(--red-bg)"], verdict: ["check", "var(--green)", "var(--green-bg)"], experiment_started: ["gpu", "var(--blue)", "var(--blue-bg)"], experiment_finished: ["flask", "var(--blue)", "var(--blue-bg)"], idea: ["bulb", "var(--amber)", "var(--amber-bg)"], finding: ["findings", "var(--violet)", "var(--violet-bg)"], nudge: ["alert", "var(--amber)", "var(--amber-bg)"], gpu_decision: ["gpu", "var(--slate)", "var(--slate-bg)"], provider_switch: ["swap", "var(--slate)", "var(--slate-bg)"] };
+const MSG_STYLE = { agent_spawned: ["branch", "var(--violet)", "var(--violet-bg)"], skill_injected: ["spark", "var(--amber)", "var(--amber-bg)"], skill_created: ["spark", "var(--violet)", "var(--violet-bg)"], promoted: ["crown", "var(--amber)", "var(--amber-bg)"], agent_killed: ["x", "var(--red)", "var(--red-bg)"], verdict: ["check", "var(--green)", "var(--green-bg)"], experiment_started: ["gpu", "var(--blue)", "var(--blue-bg)"], experiment_finished: ["flask", "var(--blue)", "var(--blue-bg)"], idea: ["bulb", "var(--amber)", "var(--amber-bg)"], finding: ["findings", "var(--violet)", "var(--violet-bg)"], nudge: ["alert", "var(--amber)", "var(--amber-bg)"], gpu_decision: ["gpu", "var(--slate)", "var(--slate-bg)"], provider_switch: ["swap", "var(--slate)", "var(--slate-bg)"], operator_steer: ["alert", "var(--violet)", "var(--violet-bg)"] };
 function mainMsg(e) {
   const tone = e.payload?.severity === "critical" ? "red" : "amber";
   const alertStyle = ["alert", `var(--${tone})`, `var(--${tone}-bg)`];

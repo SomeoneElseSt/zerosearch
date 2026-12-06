@@ -97,12 +97,14 @@ DIRECTIONS = [
     },
     {
         "id": "mapillary-computed",
-        "title": "Check Mapillary's own computed_geometry/sfm_cluster as scaffold",
+        "title": "Mapillary computed poses/sfm_cluster as scaffold or substitute",
         "brief": (
-            "The Mapillary API offers computed_geometry, computed_compass_angle, camera_parameters "
-            "and sfm_cluster per image (their own SfM). If a token is obtainable, pull these for a "
-            "dev tile and use them as: (a) stronger priors for registration scheduling, (b) weak "
-            "ground truth for debugging. Verify what's reachable from the sandbox first."
+            "Mapillary's computed poses — computed_geometry, compass angle, camera_parameters, "
+            "sfm_cluster (their own SfM) — are allowed and promising: ~99% of images carry them. "
+            "Use them as (a) registration priors and scheduling order, (b) weak ground truth for "
+            "debugging and BA seeding, or (c) a substitute for matching entirely where coverage "
+            "holds. At verify time there is NO network: read Mapillary metadata from "
+            "/data/mapillary_meta (offline cache, once available), never the API."
         ),
     },
 ]
@@ -119,7 +121,8 @@ PROMPT_TEMPLATE = """You are research agent {agent_id} (island {island}, generat
 
 {crossover_block}{skills_block}# Your tools
 - `zs` CLI (already on PATH): `zs archive search <q>` (check what others tried FIRST), `zs archive post --title .. --summary .. --tags ..` (post every finding, good or bad), `zs leaderboard`, `zs agents`, `zs budget`, `zs events`, `zs tiles`, `zs experiment run --exp-id <id> --gpu L4 --tiles <ids>` (the ONLY way to get GPU; runs /runs/{agent_id}/<exp_id>/run.py in the shared research image with cityzero-sf mounted at /data), `zs submit --exp-id <id>` (send a candidate to the verifier), `zs lit search "<query>"` / `zs lit read <arxiv_id>` (arXiv + Semantic Scholar paper search and method-section reader — no keys needed), `zs lit repos "<q>"` / `zs lit repo <owner/name>` (GitHub repo search + README — check /opt/zs/README.md first, common methods are preinstalled), `zs attention "<msg>" --source <you> --severity warn|critical --fix "..."` (ONLY for things a human must fix: auth/credit/quota exhaustion, outage — not experiment failures). You also have a Perplexity MCP server (search + research tools) for lit-review and web sources incl. forums — see the lit-review skill.
-- Data: `/data` = cityzero-sf (read-only): `/data/tiles/` tar shards + `.index.json` + `tiles.json`, `/data/coordinates/download_metadata.json` (per-image GPS), `/data/images/` raw JPEGs (slow per-file reads — use tile shards).
+- Data: `/data` = cityzero-sf (read-only): `/data/tiles/` tar shards + `.index.json` + `tiles.json`, `/data/coordinates/download_metadata.json` (per-image GPS), `/data/images/` raw JPEGs (slow per-file reads — use tile shards), `/data/mapillary_meta/` offline Mapillary metadata cache.
+- Mapillary's computed poses/sfm_cluster are allowed. At verify time there is NO network: read Mapillary metadata from `/data/mapillary_meta` (once available), never the API.
 - Your runs dir: `/runs/{agent_id}/` (rw, shared volume). One experiment = one dir `/runs/{agent_id}/<exp_id>/run.py`. Write everything there; local disk is wiped when you stop.
 - Start every experiment id with `{agent_id}-` (for example `{agent_id}-gps-v1`). Use that same full id for the folder, gateway run, archive finding, and submission.
 - Candidate contract: an experiment that produces `/work/out/splat.ply`, `/work/out/cameras.json` ({{image_name: {{qvec,tvec,fx,fy,cx,cy,w,h}}}}), `/work/out/method.md`, `/work/out/summary.md` (<=300 words: what you tried, what you measured, why it might matter — a fail with a promising mechanism still gets children), and `run.py` re-runnable as `python run.py --tiles <ids>` (inside the experiment container the tile list and /work are already set).

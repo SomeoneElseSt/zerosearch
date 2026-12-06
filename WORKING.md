@@ -645,3 +645,28 @@ Rollout path for launch 9f85bef3 (woolly-gong's call): modal deploy
 zerosearch-orchestrator (old call unaffected) -> run.py start --resume
 9f85bef3... spawns new call -> new call takes lease, old yields on next poll
 -> 12 sandboxes adopted in place, drivers relaunched on saved sessions.
+
+## 2026-12-06 ~04:20Z — operator steer + Mapillary direction (spunky-plover), build-only
+
+Operator steer: post `operator_steer` {target, message} events to the hub;
+the orchestrator polls them on the 30s killswitch cadence and forwards
+{"cmd":"steer","message":"[Operator] ..."} to matching running agents.
+target = agent_id | "all" | island (0/1/2, "a0", "island:1"); payload.agent_id
+accepted as the target field too. First poll seeds the cursor — steers posted
+before orchestrator boot never replay. Forwarded steers do NOT count toward
+MAX_NUDGES (operator input isn't an idle warning) but emit `nudge` events with
+operator:true and land in rpc.jsonl as cmd records. `run.py steer --target X
+--message Y` posts from any machine with the hub token. Verified: unit test
+(targeting/dedup/no-replay) + a real operator_steer posted to the live hub
+(returns in /events?kind=operator_steer — hub needs no whitelist change).
+Frontend v28: operator_steer renders in feed; operator nudges show
+"operator: <msg>".
+
+Mapillary computed poses — sanctioned direction: briefs.py mapillary-computed
+rewritten (allowed + promising, ~99% coverage evidence, three uses:
+priors/scheduling, weak GT/debug, matching substitute; /data/mapillary_meta
+offline cache — never the API, verify is network-blocked). PROMPT_TEMPLATE
+gains a general data line + the "allowed / no-network / never the API" rule
+for ALL agents. SEED_IDEAS.md: one mapillary seed appended per island (13-15
+total; cursors at 4 -> next explore spawn per island draws a mapillary seed
+post-resume) + "SANCTIONED and promising" note for the main agent.
