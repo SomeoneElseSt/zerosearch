@@ -32,7 +32,8 @@ import modal
 from modal.exception import FunctionTimeoutError, SandboxFilesystemNotFoundError
 from modal.exception import TimeoutError as ModalTimeoutError
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "image"))
+IMAGE_DIR = Path(__file__).resolve().parents[1] / "image"
+sys.path.insert(0, str(IMAGE_DIR))
 from base import base_image  # shared prebuilt image (torch, gsplat, vggt, colmap)
 
 import config
@@ -49,7 +50,8 @@ cpu_image = (
     .uv_pip_install("numpy", "pillow", "plyfile", "requests")
     .add_local_python_source("config", "judge", "base")
     .add_local_file("baseline/run.py", "/opt/stage/run.py")
-    .add_local_dir(str(Path(__file__).resolve().parents[1] / "image" / "zs"), "/root/zs")
+    .add_local_dir(str(IMAGE_DIR / "zs"), "/root/zs")
+    .add_local_file(str(IMAGE_DIR / "install_gsplat_fastpath.py"), "/root/install_gsplat_fastpath.py")
 )
 gpu_image = base_image.add_local_python_source("config", "floors", "render")
 
@@ -690,7 +692,7 @@ def seed_champion(agent_id: str = "baseline", exp_id: str = "v0",
 )
 def verify(agent_id: str, exp_id: str, judge: str = "panel",
            hidden_tiles: list[str] | None = None, max_tiles: int = 3,
-           verify_timeout_s: int = 1700) -> dict:
+           verify_timeout_s: int = 1700, retry_failed: bool = False) -> dict:
     """Freeze, verify and publish each exp_id once, including across restarts."""
     if not all(re.fullmatch(r"[A-Za-z0-9_-]+", part) for part in (agent_id, exp_id)):
         return {"ok": False, "error": "invalid_id"}
@@ -710,7 +712,10 @@ def verify(agent_id: str, exp_id: str, judge: str = "panel",
     if existing:
         if agent_id != existing["agent_id"]:
             return {"ok": False, "error": "experiment belongs to another agent"}
-        return _publish_verdict(agent_id, exp_id, existing["result"])
+        previous = existing["result"]
+        if not (retry_failed and previous.get("ok") is False
+                and previous.get("reason") == "verify_failed"):
+            return _publish_verdict(agent_id, exp_id, previous)
 
     _hub_post(f"/verification/{exp_id}", {"status": "running"})
     state = modal.Dict.from_name("zerosearch-hub-state")
