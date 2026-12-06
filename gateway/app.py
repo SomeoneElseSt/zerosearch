@@ -11,8 +11,8 @@ It logs experiment_started/finished events to the hub and returns
 
 An ASGI endpoint in the same app gives token-holding sandboxes access:
   POST /run  -> {call_id}      (spawns run_experiment)
-              cpu_preflight=true runs one tile on CPU in a scratch directory.
-              run.py can use ZEROSEARCH_PREFLIGHT=1 for a small CPU-only path.
+  POST /preflight -> {call_id} (one tile on CPU, scratch outputs;
+                                run.py receives ZEROSEARCH_PREFLIGHT=1)
   GET  /run/{call_id} -> 202 while running, 200 with the result
   POST /run/{call_id}/cancel, GET /slots, GET /
 
@@ -813,9 +813,21 @@ def api():
             "queue_wait_s": body.get("queue_wait_s", DEFAULT_QUEUE_WAIT_S),
             "justification": body.get("justification", ""),
         }
-        if body.get("cpu_preflight") is True:
-            args["cpu_preflight"] = True
         call = await runner.spawn.aio(**args)
+        return {"call_id": call.object_id}
+
+    @api.post("/preflight")
+    async def submit_preflight(request: Request):
+        body = await request.json()
+        if not isinstance(body, dict) or not body.get("agent_id") or not body.get("exp_id"):
+            raise HTTPException(400, "need agent_id and exp_id")
+        tiles = body.get("tiles")
+        if not isinstance(tiles, list) or len(tiles) != 1 or not isinstance(tiles[0], str):
+            raise HTTPException(400, "CPU preflight requires exactly one dev tile")
+        call = await runner.spawn.aio(
+            agent_id=body["agent_id"], exp_id=body["exp_id"], tiles=tiles,
+            timeout_s=body.get("timeout_s", PREFLIGHT_TIMEOUT_S), cpu_preflight=True,
+        )
         return {"call_id": call.object_id}
 
     @api.get("/run/{call_id}")

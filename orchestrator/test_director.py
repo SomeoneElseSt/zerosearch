@@ -468,13 +468,40 @@ def test_deprecated_mode_flag_still_parses():
     return "cli: --mode ga still parses and is ignored (director is the only mode)"
 
 
+def test_snapshot_volume_fallback():
+    import json as _json
+    import types
+
+    orch = make_orchestrator({})
+    orch.launch_id = LIVE
+
+    class StubVolume:
+        def read_file(self, path):
+            assert path == f"{LIVE}/agents.json", path
+            return [_json.dumps({"launch_id": LIVE, "agents": {}}).encode()]
+
+    stub_modal = types.SimpleNamespace(
+        Dict=types.SimpleNamespace(from_name=lambda name: {}),
+        Volume=types.SimpleNamespace(from_name=lambda name: StubVolume()))
+    original_path, original_modal = resume.snapshot_path, resume.modal
+    resume.snapshot_path = lambda o: Path("/nonexistent-launch/agents.json")
+    resume.modal = stub_modal
+    try:
+        data = resume._load_snapshot(orch)
+    finally:
+        resume.snapshot_path, resume.modal = original_path, original_modal
+    assert data == {"launch_id": LIVE, "agents": {}}, data
+    return "snapshot: falls back to the runs volume when /runs is not mounted (local dry-run)"
+
+
 def main():
     checks = (test_forward_reports, test_report_aborts_then_pauses,
               test_turn_settle_forwards_and_pauses, test_continue_and_stop,
               test_pause_timeout, test_paused_watchdog_and_slots, test_timestamps,
               test_main_respawn, test_restart_prompt, test_subagent_prompt,
               test_resume_dedupe, test_dedupe_snapshot, test_no_budget_kill,
-              test_resume_live_launch_shape, test_deprecated_mode_flag_still_parses)
+              test_resume_live_launch_shape, test_deprecated_mode_flag_still_parses,
+              test_snapshot_volume_fallback)
     for check in checks:
         print("ok:", check())
     print("all director tests passed")

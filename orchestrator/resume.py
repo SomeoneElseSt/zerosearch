@@ -22,6 +22,7 @@ import pi_sandbox  # noqa: E402  (sandbox dir added by core.py)
 RUNS_DIR = Path("/runs")
 STATE_DICT_NAME = "zerosearch-hub-state"
 AGENTS_SNAPSHOT = "agents.json"
+RUNS_VOLUME_NAME = "zerosearch-runs"
 AGENT_SEQ_RE = re.compile(r"-(\d{3})$")
 SESSIONS_LS = ("ls -t /root/.pi/agent/sessions/*/*.jsonl "
                "/root/.pi/agent/sessions/*.jsonl 2>/dev/null | head -1")
@@ -117,7 +118,15 @@ def save_snapshot(orch) -> None:
 def _load_snapshot(orch) -> dict:
     try:
         return json.loads(snapshot_path(orch).read_text())
-    except (OSError, json.JSONDecodeError):
+    except OSError:
+        pass  # local dry-run: /runs is not mounted, fall through to the volume
+    except json.JSONDecodeError:
+        return {}
+    try:
+        data = b"".join(modal.Volume.from_name(RUNS_VOLUME_NAME).read_file(
+            f"{orch.launch_id}/{AGENTS_SNAPSHOT}"))
+        return json.loads(data)
+    except Exception:
         return {}
 
 

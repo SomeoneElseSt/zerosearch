@@ -206,12 +206,13 @@ def cmd_experiment(args) -> int:
     payload = {
         "agent_id": AGENT_ID, "exp_id": args.exp_id, "gpu": args.gpu,
         "timeout_s": args.timeout, "tiles": tiles}
+    endpoint = "/run"
     if args.preflight:
         if len(tiles) != 1:
             return fail("CPU preflight requires exactly one dev tile.")
-        payload["cpu_preflight"] = True
+        endpoint = "/preflight"
         payload["timeout_s"] = min(args.timeout, 60)
-    status, body = http(f"{GATEWAY}/run", "POST", payload)
+    status, body = http(f"{GATEWAY}{endpoint}", "POST", payload)
     if status != 200 or "call_id" not in body:
         print(json.dumps({"submitted": False, "status": status, **body}))
         return 1
