@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ZeroSearch, MomenTUM pitch</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Carlito:wght@400;700&display=swap">
+<style>
+  @page { size: 1920px 1080px; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #E9EAE6; }
+  body { font-family: 'Carlito', Calibri, Arial, sans-serif; color: #16181D; }
+  .slide {
+    width: 1920px; height: 1080px; padding: 128px; background: #FFFFFF;
+    position: relative; overflow: hidden; margin: 0 auto 40px auto;
+    page-break-after: always; break-after: page;
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  @media print { html, body { background: #FFFFFF; } .slide { margin: 0; } .counter { display: none; } }
+
+  /* Browser view: one slide at a time, scaled to the window, arrow keys to move. */
+  @media screen {
+    html, body { height: 100%; overflow: hidden; background: #16181D; }
+    .slide { display: none; position: absolute; left: 50%; top: 50%; margin: 0;
+             transform-origin: center center; box-shadow: 0 10px 40px rgba(0,0,0,0.35); }
+    .slide.active { display: flex; }
+    .counter { position: fixed; right: 16px; bottom: 12px; font-size: 14px; color: #9AA0A8; }
+  }
+  .num { position: absolute; right: 96px; bottom: 64px; font-size: 24px; color: #9AA0A8; }
+
+  h1 { font-weight: 400; margin: 0; }
+  .cover h1 { font-size: 160px; font-weight: 700; letter-spacing: -2px; }
+  .cover p { font-size: 48px; color: #4A4F57; margin: 36px 0 0 0; width: 1400px; line-height: 1.25; }
+  .cover .meta { position: absolute; right: 128px; bottom: 96px; width: auto; font-size: 26px; color: #6B717A; margin: 0; }
+
+  .statement h1 { font-size: 92px; line-height: 1.12; width: 1550px; }
+
+  .pic { flex-direction: row; align-items: center; justify-content: space-between; }
+  .pic .words { width: 760px; display: flex; flex-direction: column; gap: 28px; }
+  .pic .eyebrow { font-size: 34px; font-weight: 700; color: #2E7D1E; margin: 0; }
+  .pic h1 { font-size: 66px; line-height: 1.15; }
+  .pic .note { font-size: 30px; line-height: 1.35; color: #4A4F57; margin: 0; }
+  .pic .img { width: 840px; height: 840px; border-radius: 16px; overflow: hidden; background: #F1F2EE; display: flex; align-items: center; justify-content: center; color: #9AA0A8; font-size: 26px; }
+  .pic .img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .needs h1, .arch2 h1 { font-size: 72px; }
+  .cover .mlogo { height: 0.62em; margin: 0 0.06em 0 0.22em; vertical-align: baseline; }
+  .arch2 .mlogo { height: 0.62em; margin: 0 0.08em 0 0.22em; vertical-align: baseline; }
+  .needs { justify-content: flex-start; padding-top: 320px; }
+  .arch2 { justify-content: flex-start; padding-top: 176px; }
+  .arch2 .archsvg { width: 1664px; height: 560px; margin-top: 56px; flex: none; }
+  .needs .row { display: flex; gap: 32px; margin-top: 72px; }
+  .needs .card { flex: 1; border: 2px solid #E1E3DD; border-radius: 20px; padding: 40px 36px; display: flex; flex-direction: column; gap: 18px; }
+  .needs .card svg { width: 72px; height: 72px; }
+  .needs .card h3 { font-size: 42px; margin: 0; }
+  .needs .card p { font-size: 28px; line-height: 1.3; margin: 0; color: #4A4F57; }
+
+  .arch h1 { font-size: 60px; margin-bottom: 36px; }
+  .arch svg { width: 1664px; height: 700px; }
+
+  .loop h1 { font-size: 64px; margin-bottom: 24px; }
+  .loop svg { width: 1664px; height: 720px; }
+
+  .result h1 { font-size: 160px; font-weight: 700; }
+  .result p { font-size: 48px; color: #9AA0A8; margin: 32px 0 0 0; }
+</style>
+</head>
+<body>
+
+<!-- 1. Cover -->
+<section class="slide cover">
+  <h1>zerosearch</h1>
+  <p>A <span style="color:#2E7D1E">human-like</span> autoresearch harness built on Modal<img class="mlogo" src="img/modal.svg" alt=""></p>
+</section>
+
+<!-- 2. Problem -->
+<section class="slide pic">
+  <div class="words">
+    <p class="eyebrow">The problem</p>
+    <h1>Given millions of dash-cam images of San Francisco, can you obtain a 3D reconstruction of the city?</h1>
+  </div>
+  <div class="img"><img src="img/problem.png" alt="A dog with a dash-cam driving through a model of San Francisco"></div>
+</section>
+
+<!-- 3. Four needs -->
+<section class="slide needs">
+  <h1>To automate that research, you need four things.</h1>
+  <div class="row">
+    <div class="card">
+      <svg viewBox="0 0 72 72" fill="none" stroke="#16181D" stroke-width="4"><ellipse cx="36" cy="16" rx="24" ry="8"/><path d="M12 16v40c0 4.4 10.7 8 24 8s24-3.6 24-8V16"/><path d="M12 36c0 4.4 10.7 8 24 8s24-3.6 24-8"/></svg>
+      <h3>Storage</h3><p>for millions of images</p>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 72 72" fill="none" stroke="#16181D" stroke-width="4"><rect x="8" y="14" width="56" height="44" rx="6"/><path d="M20 30l8 6-8 6M34 44h16"/></svg>
+      <h3>Sandboxes</h3><p>for the agents</p>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 72 72" fill="none" stroke="#16181D" stroke-width="4"><rect x="16" y="16" width="40" height="40" rx="4"/><rect x="27" y="27" width="18" height="18"/><path d="M26 6v10M36 6v10M46 6v10M26 56v10M36 56v10M46 56v10M6 26h10M6 36h10M6 46h10M56 26h10M56 36h10M56 46h10"/></svg>
+      <h3>GPUs</h3><p>for the experiments</p>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 72 72" fill="none" stroke="#16181D" stroke-width="4"><path d="M10 18a8 8 0 018-8h36a8 8 0 018 8v24a8 8 0 01-8 8H32l-14 12V50h0a8 8 0 01-8-8z"/><circle cx="26" cy="30" r="2.5" fill="#16181D"/><circle cx="36" cy="30" r="2.5" fill="#16181D"/><circle cx="46" cy="30" r="2.5" fill="#16181D"/></svg>
+      <h3>Models</h3><p>the agents themselves</p>
+    </div>
+  </div>
+</section>
+
+<!-- 4. Architecture on Modal -->
+<section class="slide arch2">
+  <h1>Modal<img class="mlogo" src="img/modal.svg" alt=""> centralizes all four in one place.</h1>
+  <svg class="archsvg" viewBox="-4 -4 1672 568" font-family="Carlito, Calibri, Arial, sans-serif"><defs><marker id="ga" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1L9 5L1 9" fill="none" stroke="#09AF58" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></marker></defs><g stroke="#09AF58" stroke-width="2.5" fill="none" stroke-linecap="round"><path d="M456 150 H596" marker-start="url(#ga)" marker-end="url(#ga)"/><path d="M1068 150 H1208" marker-end="url(#ga)"/><path d="M832 316 V404" marker-start="url(#ga)" marker-end="url(#ga)"/><path d="M1444 316 V404" marker-end="url(#ga)"/></g><rect x="0" y="0" width="440" height="300" rx="20" fill="#FFFFFF" stroke="#E1E3DD" stroke-width="2.5"/><g transform="translate(32,32) scale(4.0)" fill="none" stroke="#16181D" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5" /><path d="M15 8V2" /><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z" /><path d="M9 8V2" /></g><text x="36" y="218" font-size="46" font-weight="700" fill="#16181D">Model APIs</text><text x="36" y="264" font-size="30" fill="#6B717A">the brains</text><rect x="612" y="0" width="440" height="300" rx="20" fill="#FFFFFF" stroke="#E1E3DD" stroke-width="2.5"/><g transform="translate(640,36) scale(3.8333333333333335)" fill="none" stroke="#16181D" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" /></g><g transform="translate(740,36) scale(3.8333333333333335)" fill="none" stroke="#16181D" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" /></g><g transform="translate(840,36) scale(3.8333333333333335)" fill="none" stroke="#16181D" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" /></g><text x="648" y="218" font-size="46" font-weight="700" fill="#16181D">Sandboxes</text><text x="648" y="264" font-size="30" fill="#6B717A">where the agents work</text><rect x="1224" y="0" width="440" height="300" rx="20" fill="#FFFFFF" stroke="#E1E3DD" stroke-width="2.5"/><g transform="translate(1256,32) scale(4.0)" fill="none" stroke="#16181D" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v2" /><path d="M12 2v2" /><path d="M17 20v2" /><path d="M17 2v2" /><path d="M2 12h2" /><path d="M2 17h2" /><path d="M2 7h2" /><path d="M20 12h2" /><path d="M20 17h2" /><path d="M20 7h2" /><path d="M7 20v2" /><path d="M7 2v2" /><rect x="4" y="4" width="16" height="16" rx="2" /><rect x="8" y="8" width="8" height="8" rx="1" /></g><text x="1260" y="218" font-size="46" font-weight="700" fill="#16181D">GPU Functions</text><text x="1260" y="264" font-size="30" fill="#6B717A">where experiments run</text><rect x="0" y="420" width="1664" height="140" rx="20" fill="#FFFFFF" stroke="#E1E3DD" stroke-width="2.5"/><g transform="translate(36,450) scale(3.3333333333333335)" fill="none" stroke="#16181D" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M3 5v14a9 3 0 0 0 18 0V5" /><path d="M3 12a9 3 0 0 0 18 0" /></g><text x="150" y="506" font-size="46" font-weight="700" fill="#16181D">Volumes</text><text x="350" y="504" font-size="30" fill="#6B717A">shared memory: every photo, result and note</text><text x="526" y="134" font-size="28" fill="#09AF58" text-anchor="middle">think</text><text x="1138" y="134" font-size="28" fill="#09AF58" text-anchor="middle">run</text><text x="852" y="370" font-size="28" fill="#09AF58" text-anchor="start">save</text><text x="1464" y="370" font-size="28" fill="#09AF58" text-anchor="start">save</text></svg>
+</section>
+
+<!-- 5. Model rotation -->
+<section class="slide pic">
+  <div class="words">
+    <p class="eyebrow">Model APIs</p>
+    <h1>The same model on the same problem keeps trying the same things.</h1>
+    <p class="note">So every new research task rotates through a roster: DeepSeek V4 Flash, GLM and Kimi.</p>
+  </div>
+  <div class="img"><img src="img/models.png" alt="Three animal chefs cooking the same dish differently"></div>
+</section>
+
+<!-- 6. Step 1 -->
+<section class="slide pic">
+  <div class="words">
+    <p class="eyebrow">1</p>
+    <h1>I started out thinking more agents would solve it.</h1>
+    <p class="note">Scale test-time compute. They’ll figure something out.</p>
+  </div>
+  <div class="img"><img src="img/monkeys.png" alt="Monkeys typing on typewriters in a server room"></div>
+</section>
+
+<!-- 7. Step 2 -->
+<section class="slide pic">
+  <div class="words">
+    <p class="eyebrow">2</p>
+    <h1>Nine out of ten agents ended up digging the same hole.</h1>
+    <p class="note">I had to orchestrate by hand: try contrarian ideas, read the literature, look for other data.</p>
+  </div>
+  <div class="img"><img src="img/hole.png" alt="Ducklings in hard hats all digging the same hole"></div>
+</section>
+
+<!-- 8. Step 3 -->
+<section class="slide pic">
+  <div class="words">
+    <p class="eyebrow">3</p>
+    <h1>Research isn’t just thinking.</h1>
+    <p class="note">My own loop: research, scroll Twitter, get inspired by papers, switch data when it fails, repeat.</p>
+  </div>
+  <div class="img"><img src="img/twitter.png" alt="A scientist on a sofa scrolling a phone with a lightbulb above"></div>
+</section>
+
+<!-- 9. The loop -->
+<section class="slide loop">
+  <h1>So I copied a human research loop.</h1>
+  <svg viewBox="0 0 1664 720" font-family="Carlito, Calibri, Arial, sans-serif" aria-label="Research loop: research, check X, consider new ideas, read more, consider new data, break, repeat">
+    <defs><marker id="la" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2E7D1E"/></marker></defs>
+    
+    <g font-size="34" text-anchor="middle" fill="#16181D"><g><rect x="672" y="48" width="320" height="84" rx="42" fill="#16181D"/><text x="832" y="102" fill="#FFFFFF" font-weight="700">Research</text></g><g><rect x="1170" y="228" width="320" height="84" rx="42" fill="#FFFFFF" stroke="#16181D" stroke-width="3"/><text x="1330" y="282">Check literature</text></g><g><rect x="980" y="558" width="320" height="84" rx="42" fill="#FFFFFF" stroke="#16181D" stroke-width="3"/><text x="1140" y="612">New ideas</text></g><g><rect x="364" y="558" width="320" height="84" rx="42" fill="#FFFFFF" stroke="#16181D" stroke-width="3"/><text x="524" y="612">Read more</text></g><g><rect x="174" y="228" width="320" height="84" rx="42" fill="#FFFFFF" stroke="#16181D" stroke-width="3"/><text x="334" y="282">New data</text></g></g><g stroke="#2E7D1E" stroke-width="4" fill="none" marker-end="url(#la)"><path d="M996 100 Q1200 130 1300 220"/><path d="M1340 318 Q1330 470 1230 552"/><path d="M974 610 H694"/><path d="M420 552 Q330 470 326 318"/><path d="M370 222 Q470 120 662 98"/></g><text x="832" y="372" font-size="40" font-weight="700" text-anchor="middle" fill="#2E7D1E">REPEAT</text>
+  </svg>
+</section>
+
+<!-- 10. Step 4 -->
+<section class="slide pic">
+  <div class="words">
+    <p class="eyebrow">4</p>
+    <h1>I steered the harness until it began to run itself.</h1>
+    <p class="note">I added agents that suggest contrarian ideas, a literature scout, and reviews to keep the tasks diverse.</p>
+  </div>
+  <div class="img"><img src="img/loop.png" alt="A robot in a lab coat reading papers at a cafe"></div>
+</section>
+
+<!-- 11. Step 5 -->
+<section class="slide pic">
+  <div class="words">
+    <p class="eyebrow">5</p>
+    <h1>Agent swarms climb verifiable hills.</h1>
+    <p class="note">“Reconstruct SF from N images” needs new metrics, algorithms and methods, which benefit from a human-like research loop.</p>
+  </div>
+  <div class="img"><img src="img/hills.png" alt="Monkeys climbing a clear staircase beside an explorer walking into fog"></div>
+</section>
+
+<!-- 12. Result -->
+<section class="slide result">
+  <h1>Result</h1>
+  <p>[TBD]</p>
+</section>
+
+<div class="counter" id="counter"></div>
+<script>
+  const slides = [...document.querySelectorAll('.slide')];
+  let current = Math.max(0, Math.min(slides.length - 1, (parseInt(location.hash.slice(1)) || 1) - 1));
+
+  function fit() {
+    const scale = Math.min(innerWidth / 1920, innerHeight / 1080);
+    slides.forEach(s => s.style.transform = `translate(-50%, -50%) scale(${scale})`);
+  }
+  function show(index) {
+    current = Math.max(0, Math.min(slides.length - 1, index));
+    slides.forEach((s, i) => s.classList.toggle('active', i === current));
+    document.getElementById('counter').textContent = `${current + 1} / ${slides.length}`;
+    history.replaceState(null, '', '#' + (current + 1));
+  }
+  addEventListener('keydown', e => {
+    if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); show(current + 1); }
+    if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); show(current - 1); }
+    if (e.key === 'Home') show(0);
+    if (e.key === 'End') show(slides.length - 1);
+  });
+  addEventListener('click', e => show(current + (e.clientX < innerWidth / 3 ? -1 : 1)));
+  addEventListener('resize', fit);
+  fit(); show(current);
+</script>
+</body>
+</html>
