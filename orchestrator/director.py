@@ -24,6 +24,7 @@ import briefs
 import core
 import resume
 import reviewer
+import scout
 
 MAIN_MODEL_ID = "subq-savant-latest"
 MAIN_SUFFIX = "main"
@@ -102,6 +103,12 @@ class DirectorOrchestrator(core.Orchestrator):
         self._next_review = time.time() + reviewer.FIRST_REVIEW_SECONDS
         self._review_thread: threading.Thread | None = None
         self._last_review_trend = ""
+        self._last_review_text = ""
+        # The scout is offset from the review: 20 min after start, then every 30.
+        self._last_scout_at = 0.0
+        self._suggested_papers: list[str] = []
+        self._next_scout = time.time() + scout.FIRST_SCOUT_SECONDS
+        self._scout_thread: threading.Thread | None = None
 
     # ---- identity helpers ----------------------------------------------
 
@@ -356,6 +363,20 @@ class DirectorOrchestrator(core.Orchestrator):
     def review_state(self) -> dict:
         return {"last_review_at": self._last_review_at}
 
+    def scout_state(self) -> dict:
+        return {"last_scout_at": self._last_scout_at,
+                "suggested": self._suggested_papers[-scout.SUGGESTED_KEEP:]}
+
+    def restore_scout_state(self, data: dict) -> None:
+        """Same cadence rule as the review: never double up after a resume."""
+        self._suggested_papers = [str(item) for item in (data or {}).get("suggested") or []]
+        last = float((data or {}).get("last_scout_at") or 0)
+        if not last:
+            return
+        self._last_scout_at = last
+        self._next_scout = max(time.time() + scout.FIRST_SCOUT_SECONDS,
+                               last + scout.SCOUT_INTERVAL_SECONDS)
+
     def restore_review_state(self, data: dict) -> None:
         """A resume never doubles a review: next = 30 min after the last one,
         but at least FIRST_REVIEW_SECONDS after this process started."""
@@ -376,6 +397,7 @@ class DirectorOrchestrator(core.Orchestrator):
             self.log(f"resume dedupe: {len(self._main_seen)} main command(s), "
                      f"{len(self._report_seen)} report(s) already handled")
         self.restore_review_state(snapshot.get("review") or {})
+        self.restore_scout_state(snapshot.get("scout") or {})
 
     def _since(self, last: str | None, first_poll: bool) -> str | None:
         """Hub `since` is exclusive: overlap + key dedupe never drops same-second events.
@@ -696,10 +718,44 @@ class DirectorOrchestrator(core.Orchestrator):
             self.log("fresh-eyes review skipped: reviewer call failed")
             return
         self._last_review_at = time.time()
+        self._last_review_text = reply
         self._last_review_trend = reviewer.metric_trend(reply)
         self.hub.event("review", agent_id=self._main_id(), payload={"text": reply})
         self._tell_main("[Fresh-eyes review] " + reply)
         self.log(f"fresh-eyes review delivered ({len(reply)} chars)")
+
+    # ---- literature scout -----------------------------------------------
+
+    def _maybe_start_scout(self) -> None:
+        if time.time() < self._next_scout:
+            return
+        if self._scout_thread is not None and self._scout_thread.is_alive():
+            return
+        self._next_scout = time.time() + scout.SCOUT_INTERVAL_SECONDS
+        self._scout_thread = threading.Thread(target=self._run_scout, daemon=True)
+        self._scout_thread.start()
+
+    def _run_scout(self) -> None:
+        """Queries -> arXiv/Semantic Scholar -> pick. Never blocks, never raises."""
+        try:
+            notes = reviewer.read_main_notes(self.launch_id, core.RUNS_DIR)
+            result = scout.run_scout(self._last_review_text, notes,
+                                     set(self._suggested_papers))
+        except Exception as error:
+            self.log(f"literature scout skipped: {type(error).__name__}: {error}")
+            return
+        if not result.get("text"):
+            self.log(f"literature scout skipped: no result (queries={result.get('queries')}, "
+                     f"papers={result.get('papers')})")
+            return
+        self._last_scout_at = time.time()
+        self._suggested_papers.extend(result.get("suggested") or [])
+        self.hub.event("literature", agent_id=self._main_id(), payload={
+            "text": result["text"], "urls": result.get("urls") or [],
+            "queries": result.get("queries") or []})
+        self._tell_main("[Literature scout] " + result["text"])
+        self.log(f"literature scout delivered ({result.get('papers')} papers, "
+                 f"{len(result.get('queries') or [])} queries)")
 
     # ---- operator steer ------------------------------------------------
 
@@ -751,6 +807,7 @@ class DirectorOrchestrator(core.Orchestrator):
         self._forward_reports()
         self._flush_stale_acks()
         self._maybe_start_review()
+        self._maybe_start_scout()
         return True
 
     def run(self) -> int:

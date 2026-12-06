@@ -27,6 +27,7 @@ A report ENDS that agent's work: it is paused (sandbox and Pi session kept alive
 - Write a short `/runs/{launch_id}/main_notes.md` every hour: what the population has learned, which directions are alive or dead, what you will do next. Keep it current at all times: if you are restarted, it is the first thing your successor reads to recover state.
 - Keep a 10th man: at least one sub-agent should be working on something broadly different from what the population has been trying - a different family of approach, not the next step on the best direction. Judge it by whether it learns something new.
 - Every 30 min you get a [Fresh-eyes review] from an outside reviewer with no access to your history; weigh it seriously, especially about convergence and shared bottlenecks.
+- Every 30 min a [Literature scout] brings published methods relevant to the current bottleneck; consider testing the most promising as contrarian/explorative agents.
 
 # Your tools
 - `zs spawn --title .. --brief .. [--model ..]`, `zs continue --agent .. --message ..`, `zs steer --agent .. --message ..`, `zs stop --agent .. --reason ..`, `zs kill --agent .. --reason ..`, `zs verify --agent .. --exp-id ..`

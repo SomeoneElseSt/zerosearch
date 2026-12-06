@@ -88,6 +88,7 @@ def save_snapshot(orch) -> None:
             # must never execute them twice (spawn floods, duplicate replies).
             "dedupe": orch.dedupe_state() if hasattr(orch, "dedupe_state") else {},
             "review": orch.review_state() if hasattr(orch, "review_state") else {},
+            "scout": orch.scout_state() if hasattr(orch, "scout_state") else {},
             "config": {
                 "population": orch.population_size,
                 "model_ids": orch.model_ids,

@@ -43,17 +43,18 @@ def _auth() -> str:
             f"{os.environ['MODAL_PROXY_TOKEN_SECRET']}")
 
 
-def call_reviewer(input_text: str, model_id: str = REVIEWER_MODEL_ID,
-                  timeout: int = TIMEOUT_S, log=None) -> str | None:
+def chat(system: str, user: str, max_tokens: int = MAX_TOKENS,
+         model_id: str = REVIEWER_MODEL_ID, timeout: int = TIMEOUT_S,
+         log=None) -> str | None:
     """One chat completion (same shape as the old supervisor's Kimi call).
     Returns the reply text, or None on any failure. Never raises."""
     body = {
         "model": model_id,
         "messages": [
-            {"role": "system", "content": REVIEW_PROMPT},
-            {"role": "user", "content": f"# Run artifacts\n{input_text}"},
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
         ],
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": max_tokens,
         "temperature": 0.2,
         "reasoning_effort": "high",
     }
@@ -79,6 +80,12 @@ def call_reviewer(input_text: str, model_id: str = REVIEWER_MODEL_ID,
         if attempt + 1 < MAX_ATTEMPTS:
             time.sleep(RETRY_DELAYS[attempt])
     return None
+
+
+def call_reviewer(input_text: str, model_id: str = REVIEWER_MODEL_ID,
+                  timeout: int = TIMEOUT_S, log=None) -> str | None:
+    return chat(REVIEW_PROMPT, f"# Run artifacts\n{input_text}", model_id=model_id,
+                timeout=timeout, log=log)
 
 
 def read_main_notes(launch_id: str, runs_dir: Path | str = "/runs") -> str:

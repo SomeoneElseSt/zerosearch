@@ -696,6 +696,118 @@ def test_review_timing():
     return "review timing: first review after 5 min, resume keeps the 30-min cadence"
 
 
+ATOM_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>http://arxiv.org/abs/2401.12345v2</id>
+    <title> Some   Title  of a paper </title>
+    <summary>Abstract text here.</summary>
+    <published>2024-01-02T00:00:00Z</published>
+  </entry>
+  <entry><id>http://arxiv.org/abs/2401.99999v1</id><title></title><summary>x</summary></entry>
+</feed>"""
+
+
+def test_scout_parsing_and_selection():
+    import scout
+
+    queries = scout.parse_queries(
+        "```json\n[\"vggt pose estimation\", {\"query\": \"gaussian splat sparse\"}]\n```")
+    assert queries == ["vggt pose estimation", "gaussian splat sparse"], queries
+    assert scout.parse_queries("no list here") == []
+    assert scout.parse_queries("[not json]") == []
+
+    papers = [
+        {"title": "Sparse View Synthesis", "abstract": "a", "year": 2024,
+         "citations": 5, "arxiv_id": "2401.00001", "url": "u1"},
+        {"title": "sparse   view synthesis!", "abstract": "dup", "year": 2025,
+         "citations": 99, "arxiv_id": "2401.00002", "url": "u2"},
+        {"title": "Old Thing", "abstract": "b", "year": 2019,
+         "citations": 1, "arxiv_id": "1901.00001", "url": "u3"},
+        {"title": "No Abstract", "abstract": "", "year": 2025,
+         "citations": 50, "arxiv_id": "2401.00003", "url": "u4"},
+        {"title": "Seen Already", "abstract": "c", "year": 2025,
+         "citations": 80, "arxiv_id": "2401.00004", "url": "u5"},
+    ]
+    kept = scout.select_papers(papers, suggested={"2401.00004"})
+    # duplicate titles collapse to the newest/most cited copy
+    assert [p["title"] for p in kept] == ["sparse   view synthesis!", "Old Thing"], kept
+    many = [{"title": f"Paper {i}", "abstract": "x", "year": 2000 + i % 20,
+             "citations": i, "arxiv_id": f"24{i:02d}.0000{i}", "url": f"u{i}"}
+            for i in range(30)]
+    assert len(scout.select_papers(many, keep=10)) == 10
+
+    arxiv = scout.parse_arxiv(ATOM_FEED)
+    assert len(arxiv) == 1, arxiv  # the empty-title entry is dropped
+    assert arxiv[0]["title"] == "Some Title of a paper", arxiv[0]
+    assert arxiv[0]["arxiv_id"] == "2401.12345" and arxiv[0]["year"] == 2024, arxiv[0]
+    assert scout.parse_arxiv(b"not xml") == []
+
+    s2_body = __import__("json").dumps({"data": [{
+        "title": "T2", "abstract": "A2", "year": 2023, "citationCount": 7,
+        "externalIds": {"ArXiv": "2301.00001v3"}, "url": "https://example/2"}]}).encode()
+    s2 = scout.parse_s2(s2_body)
+    assert s2[0]["arxiv_id"] == "2301.00001" and s2[0]["citations"] == 7, s2
+    assert scout.parse_s2(b"{bad json") == []
+    return "scout: queries parsed from fenced JSON, papers deduped/filtered/sorted, feeds parsed"
+
+
+def test_scout_cadence():
+    import reviewer
+    import scout
+
+    orch = make_orchestrator({})
+    now = time.time()
+    assert abs(orch._next_scout - (now + scout.FIRST_SCOUT_SECONDS)) < 60, \
+        orch._next_scout - now  # first scout 20 min after start
+    assert abs((orch._next_scout - orch._next_review)
+               - (scout.FIRST_SCOUT_SECONDS - reviewer.FIRST_REVIEW_SECONDS)) < 60  # +15 min offset
+    orch.restore_scout_state({"last_scout_at": now - 60, "suggested": ["a", "b"]})
+    assert abs(orch._next_scout - (now - 60 + scout.SCOUT_INTERVAL_SECONDS)) < 60, \
+        orch._next_scout - now  # resumed 1 min after a scout: no double-up
+    assert orch._suggested_papers == ["a", "b"], orch._suggested_papers
+    orch.restore_scout_state({"last_scout_at": now - 3600, "suggested": []})
+    assert abs(orch._next_scout - (now + scout.FIRST_SCOUT_SECONDS)) < 60, \
+        orch._next_scout - now  # overdue: run 20 min after this start
+    assert orch.scout_state()["last_scout_at"] == now - 3600, orch.scout_state()
+    return "scout cadence: +20 min first, +15 min after the review, resume keeps 30-min spacing"
+
+
+def test_scout_delivery():
+    import reviewer
+    import scout
+
+    orch = make_orchestrator({})
+    main = orch.agents[MAIN_ID]
+    orch._last_review_text = "review text"
+    original_run, original_notes = scout.run_scout, reviewer.read_main_notes
+    scout.run_scout = lambda review, notes, suggested: {
+        "text": "paper X looks promising", "urls": ["u"], "suggested": ["k1"],
+        "queries": ["q"], "papers": 1}
+    reviewer.read_main_notes = lambda launch, runs: "notes"
+    try:
+        orch._run_scout()
+    finally:
+        scout.run_scout, reviewer.read_main_notes = original_run, original_notes
+    literature = [e for e in orch.hub.posted if e["kind"] == "literature"]
+    assert literature and literature[0]["payload"]["urls"] == ["u"], orch.hub.posted
+    assert "[Literature scout] paper X looks promising" in main.sent[-1]["message"], main.sent
+    assert orch._suggested_papers == ["k1"] and orch._last_scout_at > 0
+    return "scout delivery: hub literature event + message to main + suggested ids kept"
+
+
+def test_scout_live():
+    import os
+
+    import scout
+
+    if os.environ.get("ZS_SCOUT_LIVE") != "1" or not os.environ.get("MODAL_PROXY_TOKEN_ID"):
+        return "skip live literature scout (ZS_SCOUT_LIVE=1 + proxy token to run)"
+    result = scout.run_scout("", "", set())
+    assert result.get("text"), result
+    return "live literature scout ok"
+
+
 def main():
     checks = (test_forward_reports, test_report_aborts_then_pauses,
               test_turn_settle_forwards_and_pauses, test_continue_and_stop,
@@ -706,7 +818,8 @@ def main():
               test_snapshot_volume_fallback, test_adopt_tolerates_incomplete_snapshot,
               test_continue_relaunches_dead_pi, test_driver_queueing,
               test_review_input_builder, test_portfolio_footer, test_reviewer_live,
-              test_review_timing)
+              test_review_timing, test_scout_parsing_and_selection, test_scout_cadence,
+              test_scout_delivery, test_scout_live)
     for check in checks:
         print("ok:", check())
     print("all director tests passed")
