@@ -526,9 +526,7 @@ class DirectorOrchestrator(core.Orchestrator):
             except Exception as error:
                 self._reply_main(main, f"Verification dispatch failed for {exp_id}: {error}")
                 return
-            self._reply_main(main, (
-                f"Verification queued for {exp_id} ({agent_id}): call {call.object_id}. "
-                f"The verdict arrives as a hub event and will be forwarded to you."))
+            self._ack(f"Verification queued for {exp_id}: {call.object_id}")
 
         threading.Thread(target=dispatch, daemon=True).start()
 

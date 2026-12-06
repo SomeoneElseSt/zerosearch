@@ -11,6 +11,8 @@ It logs experiment_started/finished events to the hub and returns
 
 An ASGI endpoint in the same app gives token-holding sandboxes access:
   POST /run  -> {call_id}      (spawns run_experiment)
+              cpu_preflight=true runs one tile on CPU in a scratch directory.
+              run.py can use ZEROSEARCH_PREFLIGHT=1 for a small CPU-only path.
   GET  /run/{call_id} -> 202 while running, 200 with the result
   POST /run/{call_id}/cancel, GET /slots, GET /
 
@@ -44,6 +46,7 @@ MAX_QUEUE_WAIT_S = 600.0
 SLOT_LEASE_GRACE_S = 180
 STDOUT_TAIL_BYTES = 8192
 HUB_POST_TIMEOUT_S = 10
+PREFLIGHT_TIMEOUT_S = 60
 
 # $/GPU-hour from `modal billing rates` (see WORKING.md 16:20 entry).
 GPU_RATES_USD_PER_HOUR = {
@@ -321,6 +324,70 @@ def _valid_tile_ids() -> set[str] | None:
     return None
 
 
+def _run_preflight(source_dir, agent_id: str, exp_id: str, tile: str, timeout_s: int) -> dict:
+    """Run a candidate's CPU smoke path with a throwaway output directory."""
+    import shutil
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    if not (source_dir / "run.py").is_file():
+        return {"status": "no_run_py", "error": "Experiment run.py was not found"}
+    with tempfile.TemporaryDirectory(prefix="zs-preflight-") as tmp:
+        work = Path(tmp) / "experiment"
+        shutil.copytree(source_dir, work, ignore=shutil.ignore_patterns(
+            "out", "__pycache__", "run.log", "gateway_fn_stdout.log"), symlinks=True)
+        out = work / "out"
+        out.mkdir()
+        env = {
+            **os.environ,
+            "ZEROSEARCH_PREFLIGHT": "1",
+            "CUDA_VISIBLE_DEVICES": "",
+            "ZEROSEARCH_TILES": tile,
+            "ZEROSEARCH_AGENT_ID": agent_id,
+            "ZEROSEARCH_EXP_ID": exp_id,
+            "DATA_DIR": DATA_MOUNT,
+            "WORK_DIR": str(work),
+            "HF_HOME": f"{WEIGHTS_MOUNT}/hf",
+        }
+        with tempfile.TemporaryFile() as log:
+            try:
+                proc = subprocess.run(
+                    ["python", "run.py", "--tiles", tile, "--work-dir", str(work)],
+                    cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT,
+                    timeout=timeout_s,
+                )
+            except subprocess.TimeoutExpired:
+                proc = None
+            log.seek(max(0, log.tell() - STDOUT_TAIL_BYTES))
+            tail = log.read().decode("utf-8", errors="replace")
+        outputs = sorted(str(p.relative_to(work)) for p in out.rglob("*") if p.is_file())
+        result = {"stdout_tail": tail, "outputs": outputs, "preflight": True}
+        if proc is None:
+            return {**result, "status": "timeout", "error": "CPU preflight timed out"}
+        if proc.returncode:
+            return {**result, "status": "error", "returncode": proc.returncode}
+        if not outputs:
+            return {**result, "status": "no_outputs", "error": "CPU preflight wrote no files under out/"}
+        return {**result, "status": "ok", "returncode": 0}
+
+
+@app.function(
+    image=experiment_image,
+    volumes={
+        DATA_MOUNT: data_volume.with_mount_options(read_only=True),
+        RUNS_MOUNT: runs_volume.with_mount_options(read_only=True),
+        WEIGHTS_MOUNT: weights_volume.with_mount_options(read_only=True),
+    },
+    cpu=2, memory=4096, timeout=PREFLIGHT_TIMEOUT_S + 30, max_containers=4,
+)
+def worker_preflight(agent_id: str, exp_id: str, tile: str, timeout_s: int) -> dict:
+    from pathlib import Path
+
+    runs_volume.reload()
+    return _run_preflight(Path(RUNS_MOUNT) / agent_id / exp_id, agent_id, exp_id, tile, timeout_s)
+
+
 def _worker(agent_id: str, exp_id: str, tiles: list[str], timeout_s: int) -> dict:
     """Runs inside the GPU/CPU container: executes run.py with a timeout."""
     import os
@@ -461,6 +528,7 @@ def run_experiment(
     allow_hidden: bool = False,
     queue_wait_s: float = DEFAULT_QUEUE_WAIT_S,
     justification: str = "",
+    cpu_preflight: bool = False,
 ) -> dict:
     import re
     import time
@@ -478,8 +546,9 @@ def run_experiment(
     _glog({"kind": "run_submitted", "agent_id": agent_id, "exp_id": exp_id,
            "gpu": gpu, "gpu_count": gpu_count, "timeout_s": timeout_s,
            "tiles": tiles, "justification": justification[:300]})
-    _tee_stdio(f"{RUNS_MOUNT}/{agent_id}/{exp_id}/gateway_fn_stdout.log",
-               runs_volume.commit)
+    if not cpu_preflight:
+        _tee_stdio(f"{RUNS_MOUNT}/{agent_id}/{exp_id}/gateway_fn_stdout.log",
+                   runs_volume.commit)
 
     def _reject(status: str, error: str = "") -> dict:
         _glog({"kind": "run_rejected", "agent_id": agent_id, "exp_id": exp_id,
@@ -494,6 +563,20 @@ def run_experiment(
         return _reject("invalid_id", f"experiment id must begin with {agent_id}-")
     if launch and time.time() >= launch["deadline"]:
         return _reject("deadline", "launch deadline reached")
+    if cpu_preflight:
+        if len(tiles) != 1:
+            return _reject("invalid_tiles", "CPU preflight requires exactly one dev tile")
+        if _sget("killswitch", False):
+            return _reject("killswitch")
+        tile = str(tiles[0])
+        valid = _valid_tile_ids()
+        if tile in _hidden_tile_ids() or valid is None or tile not in valid:
+            return _reject("invalid_tiles", "CPU preflight requires a known dev tile")
+        limit = max(1, min(int(timeout_s), PREFLIGHT_TIMEOUT_S))
+        try:
+            return {**result, **worker_preflight.remote(agent_id, exp_id, tile, limit)}
+        except Exception as exc:
+            return _reject("preflight_failed", str(exc)[-STDOUT_TAIL_BYTES:])
     preflight = launch.get("preflight", False)
 
     parsed = _parse_gpu(gpu)
@@ -730,6 +813,8 @@ def api():
             "queue_wait_s": body.get("queue_wait_s", DEFAULT_QUEUE_WAIT_S),
             "justification": body.get("justification", ""),
         }
+        if body.get("cpu_preflight") is True:
+            args["cpu_preflight"] = True
         call = await runner.spawn.aio(**args)
         return {"call_id": call.object_id}
 
