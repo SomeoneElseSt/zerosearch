@@ -69,6 +69,7 @@ function derive(events, extra, mode) {
       S.main.push(e);
       continue;
     }
+    if (e.kind === "killswitch") S.killswitch = !!p.on;
     if (!id || id === "orchestrator" || id === "watchdog" || id === "verifier") { S.main.push(e); }
     if (!id || id === "orchestrator" || id === "watchdog" || id === "verifier") continue;
     const a = ensure(id);
@@ -274,7 +275,7 @@ function updateRunChrome() {
   const dot = document.getElementById("mode-dot");
   const dotStyle = store.mode === "live" ? "live" : store.mode === "connecting" ? "" : "demo";
   dot.className = `dot ${dotStyle}`;
-  document.getElementById("mode-label").textContent = labels[store.mode];
+  document.getElementById("mode-label").textContent = labels[store.mode] + (S?.killswitch ? " · KILLSWITCH ON" : "");
   const checked = store.lastChecked ? ` · checked ${store.lastChecked.toLocaleTimeString()}` : "";
   document.getElementById("updated").textContent = `${store.events.length} events${checked}`;
   const now = ["live", "reconnecting", "connecting"].includes(store.mode) ? Date.now() : S?.now;
@@ -542,6 +543,15 @@ const KIND_TEXT = {
   },
   killswitch: (e) => [`Kill switch ${e.payload?.on ? "ON" : "off"}`, ""],
   llm_429: (e) => [`${e.agent_id || "agent"} rate-limited`, "retrying with backoff"],
+  selection: (e) => {
+    const p = e.payload || {};
+    if (!p.picked_agent) return ["Main agent picked no parent", [p.method, p.reason].filter(Boolean).join(" · ")];
+    return [`Main agent picked ${p.picked_agent}`, [p.picked_exp, p.method === "main_agent" ? p.model : p.method, p.reason].filter(Boolean).join(" · ")];
+  },
+  progress: (e) => {
+    const p = e.payload || {};
+    return [`turn ${p.turn ?? "?"} · ${Math.round((p.turn_age_s || 0) / 60)}m in${p.silent_s ? ` · ${Math.round(p.silent_s / 60)}m silent` : ""}`, p.activity || ""];
+  },
 };
 function describe(e) { const f = KIND_TEXT[e.kind]; return f ? f(e) : [e.kind.replace(/_/g, " "), JSON.stringify(e.payload || {}).slice(0, 140)]; }
 function feed(evs) {
@@ -576,7 +586,7 @@ function pageMain() {
   } else {
     const a = S.agents.get(selectedSession);
     head = a ? `<div><div style="font-weight:600;display:flex;gap:8px;align-items:center">${esc(a.id)} ${statusBadge(a)} ${a.mode !== "seed" ? `<span class="badge b-neutral">${a.mode} of ${a.parents.join(" × ")}</span>` : ""}</div><div class="muted small">${esc(a.idea?.title || "")}</div></div><span class="pill">${fmtMoney(a.spent)} / $30</span>` : "";
-    body = a ? a.events.slice().reverse().map(mainMsg).join("") : "";
+    body = a ? `<div class="rpc-tail-head">live transcript <span class="faint">· session/rpc.jsonl</span></div><div id="rpc-tail" class="rpc-tail"><div class="faint">loading…</div></div>` + a.events.slice().reverse().map(mainMsg).join("") : "";
   }
   return `<div class="page-head"><div><h1>Main agent</h1><p>The orchestrator steering the population, and every research agent's session</p></div></div>
     <div class="sessions"><div class="card session-list">${list}</div><div class="card session-view"><div class="sv-head">${head}</div><div class="sv-body">${body}</div></div></div>`;
@@ -811,6 +821,66 @@ function bind() {
   document.querySelectorAll("[data-session]").forEach((el) => (el.onclick = () => { selectedSession = el.dataset.session; render(); }));
   document.querySelectorAll("[data-filter]").forEach((el) => (el.onclick = () => { findingFilter = el.dataset.filter; render(); }));
   document.querySelectorAll("[data-agent]").forEach((el) => { if (!el.classList.contains("node")) el.onclick = () => openDrawer(el.dataset.agent); });
+  if (selectedSession && selectedSession !== "__main") void refreshTranscript(selectedSession);
+}
+
+// ---------- live transcript (session/rpc.jsonl via hub run-file endpoint) ----------
+const tailState = { key: "", at: 0 };
+
+function rpcLine(r) {
+  const cut = (s, n) => { s = String(s ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "…" : s; };
+  if (r.dir === "cmd") {
+    const msg = r.message ? `: ${cut(r.message, 160)}` : "";
+    return `<div class="tl cmd"><span class="tg">orchestrator →</span>${esc(r.cmd || "")}${esc(msg)}</div>`;
+  }
+  if (r.driver) {
+    const label = { ready: `session ready ${r.session_id || ""}`, error: `driver error: ${cut(r.message)}`,
+      provider_switch: `provider ${r.from || "?"} → ${r.to || "?"}`, pong: null, heartbeat: null }[r.driver];
+    return label ? `<div class="tl sys">${esc(label)}</div>` : null;
+  }
+  const t = r.type;
+  if (t === "message_end" && r.message) {
+    const text = (r.message.content || []).map((b) => b.text || "").join("");
+    if (!text.trim()) return null;
+    return `<div class="tl ${r.message.role === "assistant" ? "asst" : "usr"}"><span class="tg">${esc(r.message.role || "?")}</span>${esc(cut(text, 380))}</div>`;
+  }
+  if (t === "tool_call") {
+    const args = r.input ?? r.args ?? r.arguments ?? r.tool_input ?? "";
+    return `<div class="tl tool"><span class="tg">tool call</span>${esc(r.name || r.tool || r.tool_name || "?")} ${esc(cut(typeof args === "string" ? args : JSON.stringify(args), 180))}</div>`;
+  }
+  if (t === "tool_result") {
+    const s = typeof (r.result ?? r.output) === "string" ? (r.result ?? r.output) : JSON.stringify(r.result ?? r.output ?? "");
+    return `<div class="tl res"><span class="tg">result</span>${esc(cut(s, 220))}</div>`;
+  }
+  if (t === "agent_start") return `<div class="tl turn">── turn started ──</div>`;
+  if (t === "agent_settled") return `<div class="tl turn">── turn settled ──</div>`;
+  if (t === "response" && r.success === false) return `<div class="tl sys">${esc(cut(r.error || "command failed"))}</div>`;
+  return null;
+}
+
+async function refreshTranscript(agentId) {
+  if (tailState.key === agentId && Date.now() - tailState.at < 6000) return;
+  tailState.key = agentId;
+  tailState.at = Date.now();
+  let html = null;
+  try {
+    const res = await fetch(`/api/runs/${encodeURIComponent(agentId)}/session/file?path=rpc.jsonl`, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    if (res.ok) {
+      const text = await res.text();
+      const items = [];
+      for (const line of text.trim().split("\n").slice(-400)) {
+        let r;
+        try { r = JSON.parse(line); } catch { continue; }
+        const item = rpcLine(r);
+        if (item) items.push(item);
+      }
+      html = items.slice(-40).join("");
+    }
+  } catch {}
+  const el = document.getElementById("rpc-tail");
+  if (!el || tailState.key !== agentId) return;
+  el.innerHTML = html || `<div class="faint">no transcript yet</div>`;
+  el.scrollTop = el.scrollHeight;
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.getElementById("drawer").classList.remove("open"); });
 

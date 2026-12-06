@@ -568,3 +568,15 @@ Full persistence map:
 - Sandbox internal FS tarred at retire -> /runs/<agent>/session/sandbox_fs.tar.gz
   (excl. caches/site-packages); sandbox auto-commits its /runs mount on terminate.
 - gateway api() now mounts /runs rw + request access log into gateway_log.jsonl.
+
+## 2025-12-05 20:25 PST — frontend refinements (spunky-plover)
+
+- Main-agent session view now shows the agent's LIVE transcript: last ~40
+  records of session/rpc.jsonl fetched through the existing hub run-file
+  endpoint (/api/runs/<agent>/session/file?path=rpc.jsonl) — prompts/steers
+  as "orchestrator ->", assistant text, tool calls/results, turn boundaries,
+  provider switches. Refreshes each render (6s throttle).
+- KIND_TEXT entries for `selection` (main-agent pick + reason + model) and
+  `progress` (turn age/silence/activity) — were raw-JSON fallback before.
+- Killswitch state tracked in derive(); mode label shows "KILLSWITCH ON".
+- Redeployed zerosearch-frontend (v23) — verified live.
