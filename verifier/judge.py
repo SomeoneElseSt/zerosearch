@@ -13,12 +13,14 @@ import io
 import os
 import random
 import re
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
 INFERENCE_BASE = "https://inference.us-west.modal.direct/v1"
 MAX_TOKENS = 300  # judge endpoints are thinking models; reasoning eats tokens
 TIMEOUT_S = 120
+MAX_CONCURRENT_REQUESTS = 8
 
 CHECKLIST = [
     ("street", "Answer only YES or NO: does this look like a real street photograph of a city neighborhood?"),
@@ -109,18 +111,31 @@ def _parse_ab(raw: str) -> bool | None:
     return None if not ms else ms[-1] == "A"
 
 
-def _panel_yesno(prompt: str, data_urls: list[str], endpoints: dict) -> dict:
-    """One YES/NO vote per judge model; majority decides."""
-    votes = {}
-    for name, ep in endpoints.items():
-        raw = _chat(prompt, data_urls, ep)
-        votes[name] = None if raw is None else _parse_yesno(raw)
-        _RAW_REPLIES.append({"endpoint": name, "raw": raw})
-    valid = [v for v in votes.values() if v is not None]
-    return {
-        "pass": None if not valid else sum(valid) > len(valid) / 2,
-        "votes": votes,
-    }
+def _ask_question(job):
+    key, prompt, url, name, endpoint = job
+    return key, name, _chat(prompt, [url], endpoint)
+
+
+def _judge_batch(questions, endpoints: dict):
+    """Keep request concurrency bounded and record replies in submission order."""
+    jobs = (
+        (key, prompt, url, name, endpoint)
+        for key, prompt, url in questions
+        for name, endpoint in endpoints.items()
+    )
+    with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_REQUESTS) as pool:
+        for key, name, raw in pool.map(_ask_question, jobs):
+            _RAW_REPLIES.append({"endpoint": name, "raw": raw})
+            yield key, raw
+
+
+def _yesno_votes(questions, endpoints: dict):
+    for key, raw in _judge_batch(questions, endpoints):
+        if raw is None:
+            continue
+        vote = _parse_yesno(raw)
+        if vote is not None:
+            yield key, vote
 
 
 FAITHFUL_PROMPT = (
@@ -132,63 +147,54 @@ FAITHFUL_PROMPT = (
 
 def judge_faithful(pair_frames: list, endpoints: dict) -> dict:
     """pairs: list of [real|render] strips. Per pair: one vote per model."""
-    yes, n = 0, 0
-    for fr in pair_frames:
-        r = _panel_yesno(FAITHFUL_PROMPT, [_png_data_url(fr)], endpoints)
-        for v in r["votes"].values():
-            if v is None:
-                continue
-            n += 1
-            yes += int(v)
+    questions = ((None, FAITHFUL_PROMPT, _png_data_url(frame)) for frame in pair_frames)
+    votes = [vote for _, vote in _yesno_votes(questions, endpoints)]
+    yes, n = sum(votes), len(votes)
     return {"pass": None if n == 0 else yes > n / 2, "yes": yes, "n": n}
 
 
 def judge_checklist(frames: list, endpoints: dict) -> dict:
     """frames: list of HxWx3 uint8. Per question: votes = models x frames."""
+    urls = [_png_data_url(frame) for frame in frames]
+    questions = ((qid, prompt, url) for qid, prompt in CHECKLIST for url in urls)
+    votes = {qid: [] for qid, _ in CHECKLIST}
+    for qid, vote in _yesno_votes(questions, endpoints):
+        votes[qid].append(vote)
     results = {}
-    all_pass = True
-    for qid, prompt in CHECKLIST:
-        yes, n = 0, 0
-        for fr in frames:
-            r = _panel_yesno(prompt, [_png_data_url(fr)], endpoints)
-            for v in r["votes"].values():
-                if v is None:
-                    continue
-                n += 1
-                yes += int(v)
-        passed = n > 0 and yes > n / 2
-        results[qid] = {"pass": passed, "yes": yes, "n": n}
-        all_pass = all_pass and (passed or n == 0)
-    if all(res["n"] == 0 for res in results.values()):
-        all_pass = None  # judges unreachable — do not silently pass
+    for qid, answers in votes.items():
+        yes, n = sum(answers), len(answers)
+        results[qid] = {"pass": n > 0 and yes > n / 2, "yes": yes, "n": n}
+    valid_questions = [result for result in results.values() if result["n"]]
+    all_pass = all(result["pass"] for result in valid_questions) if valid_questions else None
     return {"pass": all_pass, "questions": results}
 
 
-def judge_ab(cand_frames: list, champ_frames: list, endpoints: dict,
-             seed: int = 0) -> dict:
-    """Randomized A-vs-B on matched viewpoints; 3 model votes per pair."""
+def _ab_questions(cand_frames: list, champ_frames: list, seed: int):
     import numpy as np
 
     rng = random.Random(seed)
-    wins = 0
-    n_votes = 0
     for cf, hf in zip(cand_frames, champ_frames):
         cand_left = rng.random() < 0.5
         pair = np.concatenate([cf, hf] if cand_left else [hf, cf], axis=1)
         strip = np.full((pair.shape[0], 12, 3), 255, dtype=np.uint8)
         half = pair.shape[1] // 2
         pair = np.concatenate([pair[:, :half], strip, pair[:, half:]], axis=1)
-        url = _png_data_url(pair)
-        for name, ep in endpoints.items():
-            raw = _chat(AB_PROMPT, [url], ep)
-            _RAW_REPLIES.append({"endpoint": name, "raw": raw})
-            if raw is None:
-                continue
-            picked_left = _parse_ab(raw)
-            if picked_left is None:
-                continue
-            n_votes += 1
-            wins += int(picked_left == cand_left)
+        yield cand_left, AB_PROMPT, _png_data_url(pair)
+
+
+def judge_ab(cand_frames: list, champ_frames: list, endpoints: dict,
+             seed: int = 0) -> dict:
+    """Randomized A-vs-B on matched viewpoints; 3 model votes per pair."""
+    wins = n_votes = 0
+    questions = _ab_questions(cand_frames, champ_frames, seed)
+    for cand_left, raw in _judge_batch(questions, endpoints):
+        if raw is None:
+            continue
+        picked_left = _parse_ab(raw)
+        if picked_left is None:
+            continue
+        n_votes += 1
+        wins += int(picked_left == cand_left)
     return {
         "wins": wins,
         "n_votes": n_votes,
